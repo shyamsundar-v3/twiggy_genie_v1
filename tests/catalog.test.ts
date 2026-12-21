@@ -32,6 +32,9 @@ beforeAll(async () => {
     await client.query(
       readFileSync("prisma/migrations/0001_initial/migration.sql", "utf8"),
     );
+    await client.query(
+      readFileSync("prisma/migrations/0002_rate_limits/migration.sql", "utf8"),
+    );
   } finally {
     await client.end();
   }

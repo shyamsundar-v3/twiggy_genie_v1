@@ -1,4 +1,4 @@
-import { test, expect, describe } from "vitest";
+import { test, expect, describe, vi } from "vitest";
 import request from "supertest";
 import type { PrismaClient } from "@prisma/client";
 import { createApp, evalLimit } from "../src/api.js";
@@ -103,7 +103,34 @@ export function apiTests(db: PrismaClient) {
         (await http.get("/api/cart").set("Authorization", b)).body.items,
       ).toEqual([]);
     });
+    test("Vercel IPs have independent atomic windows across instances", async () => {
+      vi.stubEnv("VERCEL", "1");
+      try {
+        const hit = (ip: string) =>
+          request(createApp(db))
+            .post("/api/eval/token")
+            .set("x-vercel-forwarded-for", ip)
+            .set("x-forwarded-for", "198.51.100.2")
+            .send({});
+        const results = await Promise.all(
+          Array.from({ length: 10 }, () => hit("192.0.2.4")),
+        );
+        expect(
+          results.map((r) => Number(r.headers["ratelimit-remaining"])).sort(),
+        ).toEqual([290, 291, 292, 293, 294, 295, 296, 297, 298, 299]);
+        expect((await hit("192.0.2.5")).headers["ratelimit-remaining"]).toBe(
+          "299",
+        );
+        await db.rateLimit.updateMany({ data: { expiresAt: new Date(0) } });
+        expect((await hit("192.0.2.4")).headers["ratelimit-remaining"]).toBe(
+          "299",
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
     test("300 eval tokens from one IP succeed before request 301 is limited", async () => {
+      await db.rateLimit.deleteMany({ where: { scope: "eval" } });
       const isolated = request(createApp(db));
       expect(evalLimit).toBe(300);
       const tokens = new Set<string>();
@@ -115,7 +142,12 @@ export function apiTests(db: PrismaClient) {
         tokens.add(body.token);
       }
       expect(tokens.size).toBe(300);
-      await isolated.post("/api/eval/token").send(profile).expect(429);
+      await request(createApp(db))
+        .post("/api/eval/token")
+        .set("X-Forwarded-For", "192.0.2.1")
+        .send(profile)
+        .expect(429);
+      await db.rateLimit.deleteMany({ where: { scope: "eval" } });
     }, 30000);
     test("matching dishes respect city, price, cuisine, veg, rating and ETA", async () => {
       const auth = await fresh();

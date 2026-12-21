@@ -2,7 +2,7 @@ import { mcpEndpoint } from "./mcp.js";
 import { conflicts } from "./conflicts.js";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
-import { rateLimit } from "express-rate-limit";
+import { limit } from "./limit.js";
 import { z } from "zod";
 import { Allergen, Diet, type PrismaClient } from "@prisma/client";
 import { authenticate, hashPassword, session, verify } from "./auth.js";
@@ -50,14 +50,6 @@ const checkout = z.strictObject({
   acknowledged: z.boolean().default(false),
 });
 export const evalLimit = 300;
-const limit = (count: number) =>
-  rateLimit({
-    windowMs: 60000,
-    limit: count,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: "Too many requests" },
-  });
 function coordinates(p: { lat?: number; lng?: number }) {
   if ((p.lat === undefined) !== (p.lng === undefined))
     throw Error("Incomplete coordinates");
@@ -76,7 +68,7 @@ export function createApp(db: PrismaClient) {
     res.set("Cache-Control", "no-store");
     next();
   });
-  api.post("/eval/token", limit(evalLimit), async (req, res) => {
+  api.post("/eval/token", limit(db, "eval", evalLimit), async (req, res) => {
     const p = profile.parse(req.body);
     const { token, record } = session();
     await db.user.create({
@@ -84,7 +76,7 @@ export function createApp(db: PrismaClient) {
     });
     res.json({ token });
   });
-  api.use("/auth", limit(12));
+  api.use("/auth", limit(db, "auth", 12));
   api.post("/auth/signup", async (req, res) => {
     const { password, ...p } = signup.parse(req.body);
     coordinates(p);

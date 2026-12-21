@@ -10,14 +10,14 @@
     "check": "tsc",
     "generate": "prisma generate",
     "migrate": "prisma migrate deploy",
-    "start": "tsx src/server.ts"
+    "start": "tsx src/local.ts",
+    "build": "node scripts/build.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@prisma/client": "^6.19.3",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
     "openai": "^7.80.0",
     "pg": "^8.23.1",
@@ -39,5 +39,8 @@
   "overrides": {
     "deepmerge-ts": "^8.0.0",
     "effect": "^3.22.1"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }

@@ -244,7 +244,9 @@ export function mcpEndpoint(db: PrismaClient): RequestHandler[] {
         ![
           "http://localhost:6274",
           "http://127.0.0.1:6274",
-          process.env.RENDER_EXTERNAL_URL,
+          ...[process.env.VERCEL_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]
+            .filter(Boolean)
+            .map((host) => "https://" + host),
         ].includes(origin)
       ) {
         res.sendStatus(403);
