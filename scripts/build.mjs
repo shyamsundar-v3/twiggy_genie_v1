@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const prisma = (...args) =>
@@ -19,6 +20,7 @@ await build({
   publicDir: false,
   build: { outDir: "../public", emptyOutDir: true },
 });
+writeFileSync("public/.gitkeep", "");
 if (process.env.VERCEL_ENV === "production") {
   for (const key of ["DATABASE_URL", "DIRECT_URL"]) {
     if (!URL.canParse(process.env[key]))

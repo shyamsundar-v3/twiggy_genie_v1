@@ -7,4 +7,5 @@ coverage/
 *.log
 .local/
 .vercel/
-public/
+public/*
+!public/.gitkeep
