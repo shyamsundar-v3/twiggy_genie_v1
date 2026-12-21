@@ -49,8 +49,7 @@ const botError = (s: string) =>
       "Invalid confirmation":
         "That preview expired or changed. Ask for a new preview.",
       "Empty cart": "Your cart is empty. Which dish would you like?",
-      "Model unavailable":
-        "The chat model is unavailable. You can still add a dish by ID, edit quantities and review your cart.",
+      "Model unavailable": "The chat model is missing its configuration.",
     }) as Record<string, string>
   )[s] ??
   "I could not finish that request. Check your cart before trying again.";
@@ -146,7 +145,7 @@ export function registerChat(api: Router, db: PrismaClient) {
         return data;
       };
       await call("view_cart");
-      const items = lines.parse(cart.items);
+
       const yes =
         /^(yes|confirm|place order|yes,? place (?:the )?order)[.!]?$/i.test(
           message,
@@ -186,9 +185,6 @@ export function registerChat(api: Router, db: PrismaClient) {
           constraints = { ...constraints, maxTotal: undefined };
         }
       } else {
-        const quantity = message.match(
-          /^(?:make it|change it to|set quantity to)\s+(one|two|three|four|five|\d+)[.!]?$/i,
-        );
         const direct = message.match(
           /^(?:add|order)\s+(?:(\d+)\s+)?(D\d{4})[.!]?$/i,
         );
@@ -199,18 +195,7 @@ export function registerChat(api: Router, db: PrismaClient) {
           );
         if (/^(no|no thanks|don't order|stop)[.!]?$/i.test(message))
           say("No order placed. Your cart is unchanged.");
-        else if (quantity && items.length !== 1)
-          say("Which dish should I change the quantity for?");
-        else if (quantity) {
-          const n = quantity[1].toLowerCase();
-          await call("add_to_cart", {
-            dishId: items[0].dishId,
-            quantity:
-              Number(n) ||
-              ["", "one", "two", "three", "four", "five"].indexOf(n),
-            mode: "set",
-          });
-        } else if (direct)
+        else if (direct)
           await call("add_to_cart", {
             dishId: direct[2].toUpperCase(),
             quantity: Number(direct[1] ?? 1),
@@ -221,12 +206,6 @@ export function registerChat(api: Router, db: PrismaClient) {
             quantity: Number(edit[3] ?? 0),
             mode: edit[1].toLowerCase(),
           });
-        else if (
-          /^(something (nice|good|tasty)|order (food|something)|i.m hungry)[.!]?$/i.test(
-            message,
-          )
-        )
-          say("What kind of food are you in the mood for?");
         else if (!review) {
           const context = {
             city: user.city,
@@ -236,74 +215,7 @@ export function registerChat(api: Router, db: PrismaClient) {
             constraints,
             cart,
           };
-          if (
-            process.env.LLM_BASE_URL &&
-            process.env.LLM_MODEL &&
-            process.env.LLM_API_KEY
-          )
-            await converse(client, history, context, call, say);
-          else {
-            // Keep basic menu discovery usable when the deployment has no model credentials.
-            const query = message.match(
-              /\b(dosa|noodles?|desserts?|biryani|pizza|paneer|idli|upma|rice)\b/i,
-            )?.[0];
-            if (!query) throw Error("Model unavailable");
-            const limit = constraints.maxTotal ?? user.budget;
-            const search = await call("search_restaurants", {
-              q: query,
-              maxPrice: limit,
-            });
-            const matches = z
-              .array(
-                z.object({
-                  id: z.string(),
-                  name: z.string(),
-                  is_open: z.boolean(),
-                  cuisine: z.string(),
-                }),
-              )
-              .parse(search.restaurants);
-            const choices: string[] = [];
-            for (const r of matches.filter((m) => m.is_open).slice(0, 3)) {
-              const menu = await call("get_menu", { restaurantId: r.id });
-              const dishes = z
-                .array(
-                  z.object({
-                    id: z.string(),
-                    name: z.string(),
-                    price: z.number(),
-                    spice_level: z.number(),
-                  }),
-                )
-                .parse(menu.dishes);
-              for (const d of dishes) {
-                if (
-                  d.price <= limit &&
-                  (d.name + " " + r.cuisine)
-                    .toLowerCase()
-                    .includes(query.toLowerCase()) &&
-                  (!/spicy/i.test(message) || d.spice_level >= 4)
-                )
-                  choices.push(
-                    d.name +
-                      " · ₹" +
-                      d.price +
-                      " · " +
-                      r.name +
-                      " — Add " +
-                      d.id,
-                  );
-              }
-              if (choices.length >= 3) break;
-            }
-            say(
-              "Menu search only. The chat model is unavailable.\n" +
-                (choices.length
-                  ? "Type an Add command to choose a dish.\n" +
-                    choices.slice(0, 3).join("\n")
-                  : "No matching dishes found."),
-            );
-          }
+          await converse(client, history, context, call, say);
         }
         if (changed || review) {
           if (!lines.parse(cart.items).length) say("Your cart is empty.");
@@ -349,13 +261,15 @@ export function registerChat(api: Router, db: PrismaClient) {
         .slice(0, 400);
       console.error("genie.failure", JSON.stringify({ status, reason }));
       const message =
-        e instanceof OpenAI.APIError
-          ? "Model request failed (" +
-            (status ?? "connection error") +
-            "). Check the provider configuration and quota."
-          : ["Empty model response", "Model tool limit reached"].includes(raw)
-            ? raw
-            : botError(raw);
+        status === 503
+          ? "The model is temporarily unavailable (503). Please try again shortly."
+          : e instanceof OpenAI.APIError
+            ? "Model request failed (" +
+              (status ?? "connection error") +
+              "). Check the provider configuration and quota."
+            : ["Empty model response", "Model tool limit reached"].includes(raw)
+              ? raw
+              : botError(raw);
       say((answer ? "\n" : "") + message);
     } finally {
       await client.close().catch(() => {});

@@ -51,14 +51,14 @@ export function chatTests(db: PrismaClient) {
     }
     test("clarification, make it two, stale approval, fresh approval and replay", async () => {
       const { send, orders } = await session();
-      expect((await send("make it two")).text).toContain("Which dish");
+
       const first = await send("add D0001");
       expect(first.tools).toEqual([
         "view_cart",
         "add_to_cart",
         "preview_order",
       ]);
-      const second = await send("make it two");
+      const second = await send("set D0001 2");
       expect(second.text).toContain("₹686");
       expect(second.key).not.toBe(first.key);
       await send("yes", first.key);
@@ -105,15 +105,70 @@ export function chatTests(db: PrismaClient) {
       expect(await a.orders()).toBe(0);
       expect(await b.orders()).toBe(0);
     });
-    test("menu search without credentials returns real MCP options", async () => {
+    test("missing model configuration is reported explicitly", async () => {
       const { send } = await session();
       vi.stubEnv("LLM_API_KEY", "");
       try {
         const result = await send("Find me a crispy masala dosa");
-        expect(result.tools).toContain("get_menu");
-        expect(result.text).toMatch(/Add D\d{4}/);
+        expect(result.tools).toEqual(["view_cart"]);
+        expect(result.text).toContain("model is missing");
       } finally {
         vi.unstubAllEnvs();
+      }
+    });
+    test("Gemini signature survives streamed argument fragments and a 503 retry", async () => {
+      const { send } = await session();
+      let tries = 0;
+      let signature = "";
+      const mock = createServer(async (req, res) => {
+        let body = "";
+        for await (const part of req) body += part;
+        if (++tries === 1) {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end('{"error":{"message":"busy"}}');
+          return;
+        }
+        res.setHeader("Content-Type", "text/event-stream");
+        const emit = (delta: object) =>
+          res.write(
+            "data: " + JSON.stringify({ choices: [{ delta }] }) + "\n\n",
+          );
+        if (tries === 2) {
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: "id",
+                type: "function",
+                extra_content: { google: { thought_signature: "opaque" } },
+                function: { name: "view_cart", arguments: "{" },
+              },
+            ],
+          });
+          emit({ tool_calls: [{ index: 0, function: { arguments: "}" } }] });
+        } else {
+          signature =
+            JSON.parse(body).messages.at(-2).tool_calls[0].extra_content?.google
+              ?.thought_signature;
+          emit({ content: "Cart checked" });
+        }
+        res.end("data: [DONE]\n\n");
+      }).listen(0, "127.0.0.1");
+      await once(mock, "listening");
+      vi.stubEnv(
+        "LLM_BASE_URL",
+        "http://127.0.0.1:" + (mock.address() as AddressInfo).port,
+      );
+      vi.stubEnv("LLM_MODEL", "fixture");
+      vi.stubEnv("LLM_API_KEY", "fixture");
+      try {
+        expect((await send("Can you check my cart?")).text).toBe(
+          "Cart checked",
+        );
+        expect(signature).toBe("opaque");
+      } finally {
+        vi.unstubAllEnvs();
+        mock.close();
       }
     });
     test("model attempting placement in the add turn never reaches place_order", async () => {
