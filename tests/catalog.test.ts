@@ -154,3 +154,5 @@ test("over 2000 requires separate acknowledgement", async () => {
   );
   expect((await service.place(preview.confirmationId, true)).total).toBe(2058);
 });
+import { apiTests } from "./api.js";
+apiTests(db);
