@@ -1,7 +1,7 @@
 import { test, expect, describe } from "vitest";
 import request from "supertest";
 import type { PrismaClient } from "@prisma/client";
-import { createApp } from "../src/api.js";
+import { createApp, evalLimit } from "../src/api.js";
 import { digest } from "../src/auth.js";
 export function apiTests(db: PrismaClient) {
   describe("Commerce HTTP", () => {
@@ -103,12 +103,20 @@ export function apiTests(db: PrismaClient) {
         (await http.get("/api/cart").set("Authorization", b)).body.items,
       ).toEqual([]);
     });
-    test("rate limiting applies before eval account creation", async () => {
+    test("300 eval tokens from one IP succeed before request 301 is limited", async () => {
       const isolated = request(createApp(db));
-      for (let i = 0; i < 60; i++)
-        await isolated.post("/api/eval/token").send({}).expect(400);
+      expect(evalLimit).toBe(300);
+      const tokens = new Set<string>();
+      for (let i = 0; i < evalLimit; i++) {
+        const { body } = await isolated
+          .post("/api/eval/token")
+          .send(profile)
+          .expect(200);
+        tokens.add(body.token);
+      }
+      expect(tokens.size).toBe(300);
       await isolated.post("/api/eval/token").send(profile).expect(429);
-    });
+    }, 30000);
     test("matching dishes respect city, price, cuisine, veg, rating and ETA", async () => {
       const auth = await fresh();
       const { body } = await http

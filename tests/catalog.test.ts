@@ -156,3 +156,5 @@ test("over 2000 requires separate acknowledgement", async () => {
 });
 import { apiTests } from "./api.js";
 apiTests(db);
+import { mcpTests } from "./mcp.js";
+mcpTests(db);

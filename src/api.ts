@@ -1,3 +1,5 @@
+import { mcpEndpoint } from "./mcp.js";
+import { conflicts } from "./conflicts.js";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -47,6 +49,7 @@ const checkout = z.strictObject({
   confirmationId: z.uuid(),
   acknowledged: z.boolean().default(false),
 });
+export const evalLimit = 300;
 const limit = (count: number) =>
   rateLimit({
     windowMs: 60000,
@@ -61,7 +64,9 @@ function coordinates(p: { lat?: number; lng?: number }) {
 }
 export function createApp(db: PrismaClient) {
   const app = express();
-  app.use(helmet(), express.json({ limit: "16kb" }));
+  app.use(helmet());
+  app.all("/mcp", ...mcpEndpoint(db));
+  app.use(express.json({ limit: "16kb" }));
   app.get("/health", (_, res) => {
     res.json({ ok: true });
   });
@@ -71,7 +76,7 @@ export function createApp(db: PrismaClient) {
     res.set("Cache-Control", "no-store");
     next();
   });
-  api.post("/eval/token", limit(60), async (req, res) => {
+  api.post("/eval/token", limit(evalLimit), async (req, res) => {
     const p = profile.parse(req.body);
     const { token, record } = session();
     await db.user.create({
@@ -180,17 +185,6 @@ export function createApp(db: PrismaClient) {
   app.use(errors);
   return app;
 }
-const conflicts = new Set([
-  "Additional acknowledgement required",
-  "Invalid confirmation",
-  "Empty cart",
-  "Allergen conflict",
-  "Diet conflict",
-  "Mixed restaurants",
-  "Budget exceeded",
-  "Restaurant unavailable",
-  "Cancellation unavailable",
-]);
 const errors: ErrorRequestHandler = (err, _, res, _next) => {
   if (
     err instanceof z.ZodError ||
