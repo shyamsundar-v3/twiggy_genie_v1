@@ -6,6 +6,23 @@ import { digest } from "../src/auth.js";
 export function apiTests(db: PrismaClient) {
   describe("Commerce HTTP", () => {
     const http = request(createApp(db));
+    test("Helmet protects health, API and MCP responses", async () => {
+      for (const response of [
+        await http.get("/health").expect(200),
+        await http.get("/api/cart").expect(401),
+        await http.post("/mcp").expect(401),
+      ]) {
+        expect(response.headers["x-content-type-options"]).toBe("nosniff");
+        expect(response.headers["x-frame-options"]).toBe("SAMEORIGIN");
+        expect(response.headers["content-security-policy"]).toContain(
+          "default-src 'self'",
+        );
+        expect(response.headers["strict-transport-security"]).toMatch(
+          /^max-age=\d+/,
+        );
+        expect(response.headers).not.toHaveProperty("x-powered-by");
+      }
+    });
     const profile = {
       city: "Bengaluru",
       diet: "veg",
