@@ -40,6 +40,10 @@ export async function authenticate(db: PrismaClient, header?: string) {
   if (!token) return null;
   return db.token.findFirst({
     where: { digest: digest(token), expiresAt: { gt: new Date() } },
-    select: { digest: true, user: { omit: { passwordHash: true } } },
+    select: {
+      digest: true,
+      constraints: true,
+      user: { omit: { passwordHash: true } },
+    },
   });
 }

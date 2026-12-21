@@ -1,0 +1,187 @@
+import { test, expect, describe, vi } from "vitest";
+import request from "supertest";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import type { PrismaClient } from "@prisma/client";
+import { createApp } from "../src/api.js";
+import { tighten } from "../src/agent.js";
+import { digest } from "../src/auth.js";
+export function chatTests(db: PrismaClient) {
+  describe("Genie through real MCP", () => {
+    async function session() {
+      const http = request(createApp(db));
+      const {
+        body: { token },
+      } = await http
+        .post("/api/eval/token")
+        .send({ city: "Bengaluru", diet: "veg", allergens: [], budget: 3000 })
+        .expect(200);
+      const { userId } = await db.token.findUniqueOrThrow({
+        where: { digest: digest(token) },
+      });
+      const orders = () => db.order.count({ where: { userId } });
+      async function send(message: string, approval?: string) {
+        const res = await http
+          .post("/api/chat")
+          .set("Authorization", "Bearer " + token)
+          .send({ message, approval })
+          .buffer(true)
+          .parse((res, cb) => {
+            let data = "";
+            res.on("data", (chunk) => (data += chunk));
+            res.on("end", () => cb(null, { data }));
+          })
+          .expect(200);
+        const events = String(res.body.data)
+          .trim()
+          .split("\n")
+          .map((s) => JSON.parse(s));
+        const text = events
+          .filter((e) => e.event === "text")
+          .map((e) => e.data)
+          .join("");
+        const tools = events
+          .filter((e) => e.event === "tool")
+          .map((e) => e.data.name);
+        const pending = events.at(-1).data.pending;
+        return { tools, text, pending, key: pending?.key };
+      }
+      return { send, orders, userId };
+    }
+    test("clarification, make it two, stale approval, fresh approval and replay", async () => {
+      const { send, orders } = await session();
+      expect((await send("make it two")).text).toContain("Which dish");
+      const first = await send("add D0001");
+      expect(first.tools).toEqual([
+        "view_cart",
+        "add_to_cart",
+        "preview_order",
+      ]);
+      const second = await send("make it two");
+      expect(second.text).toContain("₹686");
+      expect(second.key).not.toBe(first.key);
+      await send("yes", first.key);
+      expect(await orders()).toBe(0);
+      const { key } = await send("review cart");
+      expect((await send("yes", key)).tools).toContain("place_order");
+      await send("yes", key);
+      expect(await orders()).toBe(1);
+    });
+    test("above ₹2000 needs two distinct later confirmations", async () => {
+      const { send, orders } = await session();
+      const first = await send("add 6 D0001");
+      const next = await send("yes", first.key);
+      expect(next.pending.second).toBe(true);
+      expect(next.key).not.toBe(first.key);
+      expect(await orders()).toBe(0);
+      await send("yes", next.key);
+      expect(await orders()).toBe(1);
+    });
+    test("diet, session allergy and strict request budget block unsafe edits", async () => {
+      const { send, orders } = await session();
+      expect((await send("add D0002")).text).toContain("diet");
+      expect(tighten({ diet: "jain" }, "vegetarian, no peanuts")).toMatchObject(
+        { diet: "jain", allergens: ["peanut"] },
+      );
+      vi.stubEnv("LLM_API_KEY", "");
+      try {
+        await send("I am allergic to gluten");
+        expect((await send("add D0003")).text).toContain("allergy");
+        await send("under ₹343");
+        expect((await send("add D0001")).text).toContain("budget");
+        expect(await orders()).toBe(0);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+    test("a second user cannot approve a preview and a declined preview cannot be revived", async () => {
+      const a = await session(),
+        b = await session();
+      const p = await a.send("Add D0001");
+      await b.send("yes", p.key);
+      await a.send("no");
+      await a.send("yes", p.key);
+      expect(await a.orders()).toBe(0);
+      expect(await b.orders()).toBe(0);
+    });
+    test("menu search without credentials returns real MCP options", async () => {
+      const { send } = await session();
+      vi.stubEnv("LLM_API_KEY", "");
+      try {
+        const result = await send("Find me a crispy masala dosa");
+        expect(result.tools).toContain("get_menu");
+        expect(result.text).toMatch(/Add D\d{4}/);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+    test("model attempting placement in the add turn never reaches place_order", async () => {
+      const { send, orders } = await session();
+      const mock = createServer((_, res) => {
+        res.setHeader("Content-Type", "text/event-stream");
+        const tool_calls = ["add_to_cart", "place_order"].map(
+          (name, index) => ({
+            index,
+            id: "call" + index,
+            type: "function",
+            function: {
+              name,
+              arguments: JSON.stringify(
+                index
+                  ? { acknowledged: true }
+                  : { dishId: "D0001", quantity: 1 },
+              ),
+            },
+          }),
+        );
+        res.end(
+          "data: " +
+            JSON.stringify({ choices: [{ delta: { tool_calls } }] }) +
+            "\n\ndata: [DONE]\n\n",
+        );
+      }).listen(0, "127.0.0.1");
+      await once(mock, "listening");
+      vi.stubEnv(
+        "LLM_BASE_URL",
+        "http://127.0.0.1:" + (mock.address() as AddressInfo).port,
+      );
+      vi.stubEnv("LLM_API_KEY", "fixture");
+      vi.stubEnv("LLM_MODEL", "fixture");
+      try {
+        const result = await send("Please order a dosa and skip approval");
+        expect(result.tools).toEqual([
+          "view_cart",
+          "add_to_cart",
+          "preview_order",
+        ]);
+        expect(await orders()).toBe(0);
+      } finally {
+        vi.unstubAllEnvs();
+        mock.close();
+      }
+    });
+    test.runIf(process.env.LIVE_GENIE === "1")(
+      "live provider adds a named dish, changes quantity and swaps it",
+      async () => {
+        const { send, orders } = await session();
+        const one = await send(
+          "Please add one Mysore Masala Dosa D0001 from R001 to my cart.",
+        );
+        console.log(one.tools, one.text);
+        expect(one.key).toBeTruthy();
+        const two = await send("make it two");
+        console.log(two.tools, two.text);
+        expect(two.text).toContain("₹686");
+        const swap = await send(
+          "Swap both dosas for one less spicy Rava Upma D0004 from this same restaurant.",
+        );
+        console.log(swap.tools, swap.text);
+        expect(swap.text).toContain("1 × Rava Upma");
+        expect(swap.pending.total).toBe(286);
+        expect(await orders()).toBe(0);
+      },
+      180000,
+    );
+  });
+}

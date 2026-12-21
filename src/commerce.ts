@@ -1,6 +1,6 @@
 import type { PrismaClient, User, Order } from "@prisma/client";
 import { publicRestaurant } from "./catalog.js";
-import { allows, travel, canCancel, status } from "./domain.js";
+import { type Limits, allows, travel, canCancel, status } from "./domain.js";
 export type Profile = Omit<User, "passwordHash">;
 type Filters = {
   cuisine?: string;
@@ -13,7 +13,7 @@ type Filters = {
 export function tracked(order: Order) {
   return { ...order, status: status(order) };
 }
-export function reads(db: PrismaClient, user: Profile) {
+export function reads(db: PrismaClient, user: Profile, limits: Limits = {}) {
   const userId = user.id;
   async function catalogue(filters: Filters, id?: string) {
     const rows = await db.restaurant.findMany({
@@ -35,6 +35,8 @@ export function reads(db: PrismaClient, user: Profile) {
         .filter(
           (d) =>
             allows(user.diet, d) &&
+            (!limits.diet || allows(limits.diet, d)) &&
+            !d.allergens.some((a) => limits.allergens?.includes(a)) &&
             !d.allergens.some((a) => user.allergens.includes(a)) &&
             (!filters.veg || d.veg_type === "veg") &&
             d.price <= (filters.maxPrice ?? Infinity) &&

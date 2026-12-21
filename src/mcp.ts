@@ -5,7 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { authenticate } from "./auth.js";
 import { reads, tracked, type Profile } from "./commerce.js";
-import { commerce } from "./domain.js";
+import { commerce, type Limits } from "./domain.js";
 import { conflicts } from "./conflicts.js";
 
 const id = z.string().min(1).max(64);
@@ -106,10 +106,10 @@ async function result(schema: z.ZodObject, run: () => Promise<unknown>) {
     return { isError: true, content: [{ type: "text" as const, text }] };
   }
 }
-function buildServer(db: PrismaClient, user: Profile) {
+function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
   const server = new McpServer({ name: "twiggy-genie", version: "0.1.0" });
-  const view = reads(db, user),
-    service = commerce(db, user.id);
+  const view = reads(db, user, limits),
+    service = commerce(db, user.id, limits);
   const search = z.object({
     restaurants: z.array(
       restaurant.extend({ minPrice: z.int(), etaMinutes: z.int() }),
@@ -158,12 +158,17 @@ function buildServer(db: PrismaClient, user: Profile) {
         dishId: id,
         quantity: z.int().min(0).max(2147483647),
         mode: z.enum(["add", "set", "remove"]).optional(),
+        replaceDishId: id
+          .optional()
+          .describe(
+            "For a swap, the old cart dish ID to replace atomically with dishId.",
+          ),
       }),
       outputSchema: cart,
     },
-    ({ dishId, quantity, mode }) =>
+    ({ dishId, quantity, mode, replaceDishId }) =>
       result(cart, async () => {
-        await service.addToCart(dishId, quantity, mode);
+        await service.addToCart(dishId, quantity, mode, replaceDishId);
         return view.cart();
       }),
   );
@@ -257,12 +262,13 @@ export function mcpEndpoint(db: PrismaClient): RequestHandler[] {
         return;
       }
       res.locals.user = auth.user;
+      res.locals.limits = auth.constraints;
       next();
     },
     express.json({ limit: "64kb" }),
     async (req, res) => {
       // Stateless HTTP: a new server and transport for each authenticated request.
-      const server = buildServer(db, res.locals.user);
+      const server = buildServer(db, res.locals.user, res.locals.limits);
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
       });

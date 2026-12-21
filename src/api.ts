@@ -1,3 +1,4 @@
+import { registerChat } from "./chat.js";
 import { mcpEndpoint } from "./mcp.js";
 import { conflicts } from "./conflicts.js";
 import express, { type ErrorRequestHandler } from "express";
@@ -57,6 +58,7 @@ function coordinates(p: { lat?: number; lng?: number }) {
 export function createApp(db: PrismaClient) {
   const app = express();
   app.use(helmet());
+  app.use(express.static("public"));
   app.all("/mcp", ...mcpEndpoint(db));
   app.use(express.json({ limit: "16kb" }));
   app.get("/health", (_, res) => {
@@ -112,9 +114,12 @@ export function createApp(db: PrismaClient) {
     res.locals.auth = auth;
     next();
   });
+  registerChat(api, db);
   const user = (res: express.Response): Profile => res.locals.auth.user;
-  const service = (res: express.Response) => commerce(db, user(res).id);
-  const view = (res: express.Response) => reads(db, user(res));
+  const service = (res: express.Response) =>
+    commerce(db, user(res).id, res.locals.auth.constraints);
+  const view = (res: express.Response) =>
+    reads(db, user(res), res.locals.auth.constraints);
   api.post("/auth/logout", async (_, res) => {
     await db.token.deleteMany({
       where: { digest: res.locals.auth.digest, userId: user(res).id },
@@ -178,6 +183,10 @@ export function createApp(db: PrismaClient) {
   return app;
 }
 const errors: ErrorRequestHandler = (err, _, res, _next) => {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
   if (
     err instanceof z.ZodError ||
     err.status === 400 ||

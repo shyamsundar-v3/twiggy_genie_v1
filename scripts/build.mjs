@@ -13,6 +13,12 @@ const prisma = (...args) =>
     { stdio: "inherit" },
   );
 prisma("generate");
+const { build } = await import("vite");
+await build({
+  root: "web",
+  publicDir: false,
+  build: { outDir: "../public", emptyOutDir: true },
+});
 if (process.env.VERCEL_ENV === "production") {
   for (const key of ["DATABASE_URL", "DIRECT_URL"]) {
     if (!URL.canParse(process.env[key]))

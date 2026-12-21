@@ -131,6 +131,7 @@ export function commerce(
       dishId: string,
       quantity: number,
       mode: "add" | "set" | "remove" = "add",
+      replaceDishId?: string,
     ) {
       return atomic(async (tx) => {
         const where = { userId_dishId: { userId, dishId } };
@@ -144,6 +145,12 @@ export function commerce(
           create: { userId },
           update: { version: { increment: 1 } },
         });
+        if (replaceDishId) {
+          if (mode === "remove") throw Error("Invalid quantity");
+          await tx.cartItem.delete({
+            where: { userId_dishId: { userId, dishId: replaceDishId } },
+          });
+        }
         if (mode === "remove") {
           await tx.cartItem.delete({ where });
           return;

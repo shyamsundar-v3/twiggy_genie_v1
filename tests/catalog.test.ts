@@ -13,6 +13,7 @@ const pg = new EmbeddedPostgres({
   password,
   port,
   persistent: false,
+  initdbFlags: ["--encoding=UTF8", "--locale=C"],
   autoRehydrateSymlinks: true,
   onLog: () => {},
   authMethod: "scram-sha-256",
@@ -34,6 +35,9 @@ beforeAll(async () => {
     );
     await client.query(
       readFileSync("prisma/migrations/0002_rate_limits/migration.sql", "utf8"),
+    );
+    await client.query(
+      readFileSync("prisma/migrations/0003_genie/migration.sql", "utf8"),
     );
   } finally {
     await client.end();
@@ -88,6 +92,14 @@ test("default add increments, set replaces, remove clears, rejected edits roll b
   expect((await service.preview()).total).toBe(343);
   await service.addToCart("D0001", 0, "remove");
   await expect(service.preview()).rejects.toThrow("Empty");
+});
+test("unsafe swap rolls back and preserves the original line", async () => {
+  const { service } = await shopper();
+  await service.addToCart("D0001", 2);
+  await expect(service.addToCart("D0002", 1, "add", "D0001")).rejects.toThrow(
+    "Diet",
+  );
+  expect((await service.preview()).total).toBe(686);
 });
 test("cross-user, stale, expired and replayed previews cannot place orders", async () => {
   const { user, service } = await shopper();
@@ -161,3 +173,5 @@ import { apiTests } from "./api.js";
 apiTests(db);
 import { mcpTests } from "./mcp.js";
 mcpTests(db);
+import { chatTests } from "./chat.js";
+chatTests(db);

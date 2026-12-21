@@ -83,10 +83,15 @@ model User {
 }
 
 model Token {
-  digest    String   @id
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
+  chat        Json      @default("[]")
+  pending     Json?
+  constraints Json      @default("{}")
+  lease       String?
+  leaseUntil  DateTime?
+  digest      String    @id
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt   DateTime
 }
 
 model Cart {
