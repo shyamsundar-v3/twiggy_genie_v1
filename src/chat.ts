@@ -1,3 +1,4 @@
+import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Router } from "express";
@@ -340,7 +341,22 @@ export function registerChat(api: Router, db: PrismaClient) {
       }
     } catch (e) {
       next = null;
-      say((answer ? "\n" : "") + botError(e instanceof Error ? e.message : ""));
+      const status = e instanceof OpenAI.APIError ? e.status : undefined;
+      const raw = e instanceof Error ? e.message : "Unknown failure";
+      const reason = raw
+        .replaceAll(process.env.LLM_API_KEY || "__unused__", "[redacted]")
+        .replace(/https?:\/\/\S+|[A-Za-z0-9_-]{28,}|Bearer \S+/gi, "[redacted]")
+        .slice(0, 400);
+      console.error("genie.failure", JSON.stringify({ status, reason }));
+      const message =
+        e instanceof OpenAI.APIError
+          ? "Model request failed (" +
+            (status ?? "connection error") +
+            "). Check the provider configuration and quota."
+          : ["Empty model response", "Model tool limit reached"].includes(raw)
+            ? raw
+            : botError(raw);
+      say((answer ? "\n" : "") + message);
     } finally {
       await client.close().catch(() => {});
       history.push({ role: "assistant", content: answer });

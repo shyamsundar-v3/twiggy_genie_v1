@@ -105,6 +105,7 @@ export async function converse(
     ...history,
   ];
   for (let round = 0; round < 8; round++) {
+    console.info("genie.model.request", { round });
     const stream = await llm.chat.completions.create({
       model,
       stream: true,
@@ -121,18 +122,20 @@ export async function converse(
         say(delta.content);
       }
       for (const d of delta?.tool_calls ?? []) {
-        const c = (calls[d.index] ??= {
+        const c = (calls[d.index ?? 0] ??= {
           id: "",
           type: "function",
           function: { name: "", arguments: "" },
         });
+        if ("extra_content" in d && d.extra_content)
+          Object.assign(c, { extra_content: d.extra_content });
         c.id += d.id ?? "";
         c.function.name += d.function?.name ?? "";
         c.function.arguments += d.function?.arguments ?? "";
       }
     }
     if (!calls.length) {
-      if (!content) say("What would you like to try?");
+      if (!content.trim()) throw new Error("Empty model response");
       return;
     }
     messages.push({
@@ -158,5 +161,5 @@ export async function converse(
     // The server generates the authoritative preview after this batch of edits.
     if (edited) return;
   }
-  say("Could you narrow that down to one dish?");
+  throw Error("Model tool limit reached");
 }
