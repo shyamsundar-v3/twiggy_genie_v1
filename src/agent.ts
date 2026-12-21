@@ -106,7 +106,12 @@ export async function converse(
     ...history,
   ];
   for (let round = 0; round < 8; round++) {
-    console.info("genie.model.request", { round });
+    console.info("genie.model.request", {
+      round,
+      stream: true,
+      toolCount: tools.length,
+      openRouter: new URL(baseURL).hostname === "openrouter.ai",
+    });
     const request = () =>
       llm.chat.completions.create({
         model,
@@ -121,25 +126,49 @@ export async function converse(
         stream = await request();
         break;
       } catch (error) {
-        if (
-          !(error instanceof OpenAI.APIError) ||
-          ![502, 503, 504].includes(error.status ?? 0) ||
-          attempt >= 3
+        if (!(error instanceof OpenAI.APIError)) throw error;
+        const retry = error.status === 503 && attempt < 2;
+        const body = JSON.stringify(
+          error.error ?? error.message,
+          (key, value) =>
+            /authorization|token|secret|api.?key|signature|headers|prompt|input|metadata/i.test(
+              key,
+            )
+              ? "[redacted]"
+              : value,
         )
-          throw error;
-        console.warn("genie.model.retry", {
-          round,
-          status: error.status,
-          attempt: attempt + 1,
-        });
-        await delay(1000 * 2 ** attempt + Math.random() * 500);
+          .replaceAll(apiKey, "[redacted]")
+          .replace(
+            /https?:\/\/\S+|Bearer \S+|[A-Za-z0-9_-]{28,}/gi,
+            "[redacted]",
+          )
+          .slice(0, 1000);
+        console.error(
+          "genie.model.upstream",
+          JSON.stringify({
+            round,
+            attempt: attempt + 1,
+            status: error.status,
+            body,
+            retry,
+          }),
+        );
+        if (!retry) throw error;
+        await delay(400 * 2 ** attempt + Math.random() * 150);
       }
     }
     const calls: OpenAI.Chat.Completions.ChatCompletionMessageFunctionToolCall[] =
       [];
     let content = "";
+    const reasoningDetails: unknown[] = [];
     for await (const chunk of stream) {
       const delta = chunk.choices[0]?.delta;
+      if (
+        delta &&
+        "reasoning_details" in delta &&
+        Array.isArray(delta.reasoning_details)
+      )
+        reasoningDetails.push(...delta.reasoning_details);
       if (delta?.content) {
         content += delta.content;
         say(delta.content);
@@ -165,6 +194,9 @@ export async function converse(
       role: "assistant",
       content: content || null,
       tool_calls: calls,
+      ...(reasoningDetails.length
+        ? { reasoning_details: reasoningDetails }
+        : {}),
     });
     let edited = false;
     for (const c of calls) {

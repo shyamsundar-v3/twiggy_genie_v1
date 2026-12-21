@@ -123,7 +123,7 @@ export function chatTests(db: PrismaClient) {
       const mock = createServer(async (req, res) => {
         let body = "";
         for await (const part of req) body += part;
-        if (++tries === 1) {
+        if (++tries <= 2) {
           res.writeHead(503, { "Content-Type": "application/json" });
           res.end('{"error":{"message":"busy"}}');
           return;
@@ -133,7 +133,7 @@ export function chatTests(db: PrismaClient) {
           res.write(
             "data: " + JSON.stringify({ choices: [{ delta }] }) + "\n\n",
           );
-        if (tries === 2) {
+        if (tries === 3) {
           emit({
             tool_calls: [
               {
@@ -166,6 +166,7 @@ export function chatTests(db: PrismaClient) {
           "Cart checked",
         );
         expect(signature).toBe("opaque");
+        expect(tries).toBe(4);
       } finally {
         vi.unstubAllEnvs();
         mock.close();
