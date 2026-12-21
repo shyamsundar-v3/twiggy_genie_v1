@@ -5,14 +5,20 @@ export async function seed(db: PrismaClient) {
     readFileSync("data/restaurants.json", "utf8"),
   );
   const dishes: Dish[] = JSON.parse(readFileSync("data/dishes.json", "utf8"));
-  return db.$transaction(async (tx) => {
-    await tx.restaurant.createMany({ data: restaurants, skipDuplicates: true });
-    await tx.dish.createMany({ data: dishes, skipDuplicates: true });
-    return {
-      restaurants: await tx.restaurant.count(),
-      dishes: await tx.dish.count(),
-    };
-  });
+  return db.$transaction(
+    async (tx) => {
+      await tx.restaurant.createMany({
+        data: restaurants,
+        skipDuplicates: true,
+      });
+      await tx.dish.createMany({ data: dishes, skipDuplicates: true });
+      return {
+        restaurants: await tx.restaurant.count(),
+        dishes: await tx.dish.count(),
+      };
+    },
+    { timeout: 120_000, maxWait: 30_000 },
+  );
 }
 export async function centre(db: PrismaClient, city: string) {
   const {
