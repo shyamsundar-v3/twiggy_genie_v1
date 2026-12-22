@@ -1,21 +1,28 @@
+import { digest } from "./auth.js";
 import type { RequestHandler } from "express";
 import { isIP } from "node:net";
 import type { PrismaClient } from "@prisma/client";
 
 export function limit(
   db: PrismaClient,
-  scope: "eval" | "auth",
+  bucket: "eval" | "auth" | "identity",
   max: number,
 ): RequestHandler {
   return async (req, res, next) => {
     const ip =
       process.env.VERCEL === "1"
-        ? (req.get("x-vercel-forwarded-for") ?? req.get("x-forwarded-for"))
+        ? req.get("x-vercel-forwarded-for")
         : req.socket.remoteAddress;
     if (!ip || !isIP(ip)) {
       res.status(400).json({ error: "Missing client IP" });
       return;
     }
+    const email = req.body?.email;
+    const scope =
+      bucket === "identity"
+        ? "auth:" +
+          digest(typeof email === "string" ? email.trim().toLowerCase() : "")
+        : bucket;
     // PostgreSQL serializes increments per address, including across cold starts.
     const [row] = await db.$queryRaw<{ hits: number; seconds: number }[]>`
  INSERT INTO "RateLimit" AS r ("scope","ip","expiresAt","hits")

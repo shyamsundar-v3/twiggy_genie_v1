@@ -47,8 +47,53 @@ export function chatTests(db: PrismaClient) {
         const pending = events.at(-1).data.pending;
         return { tools, text, pending, key: pending?.key };
       }
-      return { send, orders, userId };
+      return { send, orders, userId, token };
     }
+    test("disconnect during stalled model releases the lease", async () => {
+      const { token } = await session();
+      const mock = createServer((req) => req.resume()).listen(0, "127.0.0.1");
+      const server = createServer(createApp(db)).listen(0, "127.0.0.1");
+      await Promise.all([once(mock, "listening"), once(server, "listening")]);
+      const url = (s: typeof mock) =>
+        "http://127.0.0.1:" + (s.address() as AddressInfo).port;
+      vi.stubEnv("LLM_BASE_URL", url(mock));
+      vi.stubEnv("LLM_MODEL", "fixture");
+      vi.stubEnv("LLM_API_KEY", "fixture");
+      const controller = new AbortController();
+      try {
+        const started = once(mock, "request");
+        const result = await fetch(url(server) + "/api/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + token,
+          },
+          body: JSON.stringify({ message: "Can you check my cart?" }),
+          signal: controller.signal,
+        });
+        expect(result.status).toBe(200);
+        await started;
+        controller.abort();
+        await vi.waitFor(
+          async () =>
+            expect(
+              (
+                await db.token.findUniqueOrThrow({
+                  where: { digest: digest(token) },
+                })
+              ).lease,
+            ).toBeNull(),
+          { timeout: 3000 },
+        );
+      } finally {
+        controller.abort();
+        vi.unstubAllEnvs();
+        for (const s of [server, mock]) {
+          s.close();
+          s.closeAllConnections();
+        }
+      }
+    });
     test("clarification, make it two, stale approval, fresh approval and replay", async () => {
       const { send, orders } = await session();
 
@@ -116,7 +161,7 @@ export function chatTests(db: PrismaClient) {
         vi.unstubAllEnvs();
       }
     });
-    test("Gemini signature survives streamed argument fragments and a 503 retry", async () => {
+    test("Gemini signature survives streamed argument fragments and 429/503 retries", async () => {
       const { send } = await session();
       let tries = 0;
       let signature = "";
@@ -124,7 +169,10 @@ export function chatTests(db: PrismaClient) {
         let body = "";
         for await (const part of req) body += part;
         if (++tries <= 2) {
-          res.writeHead(503, { "Content-Type": "application/json" });
+          res.writeHead(tries === 1 ? 429 : 503, {
+            "Retry-After": "0",
+            "Content-Type": "application/json",
+          });
           res.end('{"error":{"message":"busy"}}');
           return;
         }

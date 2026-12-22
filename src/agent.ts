@@ -66,6 +66,7 @@ export async function converse(
   context: object,
   call: Call,
   say: (text: string) => void,
+  signal?: AbortSignal,
 ) {
   const {
     LLM_BASE_URL: baseURL,
@@ -113,12 +114,15 @@ export async function converse(
       openRouter: new URL(baseURL).hostname === "openrouter.ai",
     });
     const request = () =>
-      llm.chat.completions.create({
-        model,
-        stream: true,
-        messages,
-        tools,
-      });
+      llm.chat.completions.create(
+        {
+          model,
+          stream: true,
+          messages,
+          tools,
+        },
+        { signal },
+      );
     // Retry only before receiving the stream. Never replay an executed cart edit.
     let stream;
     for (let attempt = 0; ; attempt++) {
@@ -127,7 +131,19 @@ export async function converse(
         break;
       } catch (error) {
         if (!(error instanceof OpenAI.APIError)) throw error;
-        const retry = error.status === 503 && attempt < 2;
+        const hint = error.headers?.get("retry-after");
+        const wait =
+          hint == null
+            ? (error.status === 429 ? 1500 : 400) * 2 ** attempt
+            : Number.isFinite(Number(hint))
+              ? Number(hint) * 1000
+              : Date.parse(hint) - Date.now();
+        const retry =
+          (error.status === 503 ||
+            (error.status === 429 &&
+              !/daily|per.day|insufficient_quota/i.test(error.message))) &&
+          attempt < 2 &&
+          wait <= 8000;
         const body = JSON.stringify(
           error.error ?? error.message,
           (key, value) =>
@@ -154,7 +170,9 @@ export async function converse(
           }),
         );
         if (!retry) throw error;
-        await delay(400 * 2 ** attempt + Math.random() * 150);
+        await delay(Math.max(250, wait) + Math.random() * 150, undefined, {
+          signal,
+        });
       }
     }
     const calls: OpenAI.Chat.Completions.ChatCompletionMessageFunctionToolCall[] =

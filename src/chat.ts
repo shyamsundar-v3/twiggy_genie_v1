@@ -74,15 +74,22 @@ export function registerChat(api: Router, db: PrismaClient) {
         digest,
         OR: [{ lease: null }, { leaseUntil: { lt: new Date() } }],
       },
-      data: { lease, leaseUntil: new Date(Date.now() + 310000) },
+      data: { lease, leaseUntil: new Date(Date.now() + 125000) },
     });
     if (!locked.count) {
       res.status(409).json({ error: "A turn is already running" });
       return;
     }
+    const disconnected = new AbortController();
+    const signal = AbortSignal.any([
+      disconnected.signal,
+      AbortSignal.timeout(90000),
+    ]);
+    res.once("close", () => disconnected.abort());
+    if (res.destroyed) disconnected.abort();
     const client = new Client({ name: "twiggy-genie-web", version: "1.0.0" });
     const send = (event: string, data: unknown) =>
-      res.write(JSON.stringify({ event, data }) + "\n");
+      !res.destroyed && res.write(JSON.stringify({ event, data }) + "\n");
     let answer = "",
       next: Pending | null = null;
     const say = (s: string) => {
@@ -119,6 +126,7 @@ export function registerChat(api: Router, db: PrismaClient) {
               ? process.env.VERCEL_PROJECT_PRODUCTION_URL
               : process.env.VERCEL_URL)
           : "http://127.0.0.1:" + req.socket.localPort;
+      signal.throwIfAborted();
       await client.connect(
         new StreamableHTTPClientTransport(new URL("/mcp", base), {
           requestInit: {
@@ -126,11 +134,16 @@ export function registerChat(api: Router, db: PrismaClient) {
             redirect: "error",
           },
         }),
+        { signal, timeout: 15000 },
       );
       const call: Call = async (name, args = {}) => {
+        signal.throwIfAborted();
         const start = Date.now();
         send("tool", { name, args: name === "place_order" ? {} : args });
-        const r = await client.callTool({ name, arguments: args });
+        const r = await client.callTool({ name, arguments: args }, undefined, {
+          signal,
+          timeout: 15000,
+        });
         send("result", { name, ms: Date.now() - start, failed: !!r.isError });
         if (r.isError || !r.structuredContent) {
           const first = Array.isArray(r.content) ? r.content[0] : null;
@@ -215,7 +228,7 @@ export function registerChat(api: Router, db: PrismaClient) {
             constraints,
             cart,
           };
-          await converse(client, history, context, call, say);
+          await converse(client, history, context, call, say, signal);
         }
         if (changed || review) {
           if (!lines.parse(cart.items).length) say("Your cart is empty.");
@@ -260,16 +273,21 @@ export function registerChat(api: Router, db: PrismaClient) {
         .replace(/https?:\/\/\S+|[A-Za-z0-9_-]{28,}|Bearer \S+/gi, "[redacted]")
         .slice(0, 400);
       console.error("genie.failure", JSON.stringify({ status, reason }));
-      const message =
-        status === 503
-          ? "The model is temporarily unavailable (503). Please try again shortly."
-          : e instanceof OpenAI.APIError
-            ? "Model request failed (" +
-              (status ?? "connection error") +
-              "). Check the provider configuration and quota."
-            : ["Empty model response", "Model tool limit reached"].includes(raw)
-              ? raw
-              : botError(raw);
+      const message = signal.aborted
+        ? "Chat interrupted. Check your cart and orders before retrying."
+        : status === 429
+          ? "The AI provider is rate-limiting requests (429). Check your cart before trying again later."
+          : status === 503
+            ? "The model is temporarily unavailable (503). Please try again shortly."
+            : e instanceof OpenAI.APIError
+              ? "Model request failed (" +
+                (status ?? "connection error") +
+                "). Check the provider configuration and quota."
+              : ["Empty model response", "Model tool limit reached"].includes(
+                    raw,
+                  )
+                ? raw
+                : botError(raw);
       say((answer ? "\n" : "") + message);
     } finally {
       await client.close().catch(() => {});

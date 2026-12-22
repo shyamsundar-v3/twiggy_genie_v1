@@ -1,7 +1,7 @@
 import { test, expect, describe, vi } from "vitest";
 import request from "supertest";
 import type { PrismaClient } from "@prisma/client";
-import { createApp, evalLimit } from "../src/api.js";
+import { createApp, evalLimit, pruneExpiredEvalUsers } from "../src/api.js";
 import { digest } from "../src/auth.js";
 export function apiTests(db: PrismaClient) {
   describe("Commerce HTTP", () => {
@@ -120,9 +120,35 @@ export function apiTests(db: PrismaClient) {
         (await http.get("/api/cart").set("Authorization", b)).body.items,
       ).toEqual([]);
     });
+
+    test("cleanup preserves active eval users", async () => {
+      const expired = digest((await fresh()).slice(7)),
+        live = digest((await fresh()).slice(7));
+      const { userId } = await db.token.update({
+        where: { digest: expired },
+        data: { expiresAt: new Date(0) },
+      });
+      await pruneExpiredEvalUsers(db);
+      expect(await db.user.findUnique({ where: { id: userId } })).toBeNull();
+      expect(
+        await db.token.findUnique({ where: { digest: live } }),
+      ).toBeTruthy();
+    });
+    test("shared IP has separate normalized email limits", async () => {
+      const hit = (email: string) =>
+        http.post("/api/auth/login").send({ email });
+      for (let i = 0; i < 12; i++) await hit("shared@example.org").expect(400);
+      await hit("SHARED@example.org").expect(429);
+      await hit("other@example.org").expect(400);
+    });
     test("Vercel IPs have independent atomic windows across instances", async () => {
       vi.stubEnv("VERCEL", "1");
       try {
+        await http
+          .post("/api/eval/token")
+          .set("x-forwarded-for", "192.0.2.6")
+          .send(profile)
+          .expect(400);
         const hit = (ip: string) =>
           request(createApp(db))
             .post("/api/eval/token")

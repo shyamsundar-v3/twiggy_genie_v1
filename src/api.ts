@@ -50,6 +50,22 @@ const checkout = z.strictObject({
   confirmationId: z.uuid(),
   acknowledged: z.boolean().default(false),
 });
+// Amortize cleanup over eval traffic. Preserve order history and registered users.
+export async function pruneExpiredEvalUsers(db: PrismaClient) {
+  const now = new Date();
+  return db.user.deleteMany({
+    where: {
+      email: null,
+      passwordHash: null,
+      orders: { none: {} },
+      tokens: {
+        some: { expiresAt: { lte: now } },
+        none: { OR: [{ expiresAt: { gt: now } }, { leaseUntil: { gt: now } }] },
+      },
+    },
+    limit: 100,
+  });
+}
 export const evalLimit = 300;
 function coordinates(p: { lat?: number; lng?: number }) {
   if ((p.lat === undefined) !== (p.lng === undefined))
@@ -72,13 +88,17 @@ export function createApp(db: PrismaClient) {
   });
   api.post("/eval/token", limit(db, "eval", evalLimit), async (req, res) => {
     const p = profile.parse(req.body);
+    if (Math.random() < 0.05)
+      await pruneExpiredEvalUsers(db).catch(() =>
+        console.warn("eval.cleanup.failed"),
+      );
     const { token, record } = session();
     await db.user.create({
       data: { ...(await centre(db, p.city)), ...p, tokens: { create: record } },
     });
     res.json({ token });
   });
-  api.use("/auth", limit(db, "auth", 12));
+  api.use("/auth", limit(db, "auth", 60), limit(db, "identity", 12));
   api.post("/auth/signup", async (req, res) => {
     const { password, ...p } = signup.parse(req.body);
     coordinates(p);
