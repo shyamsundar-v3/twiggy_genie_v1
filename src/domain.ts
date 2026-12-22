@@ -125,7 +125,11 @@ export function commerce(
   limits: Limits = {},
 ) {
   const atomic = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
-    db.$transaction(fn, { isolationLevel: "Serializable" });
+    db.$transaction(fn, {
+      isolationLevel: "Serializable",
+      maxWait: 5000,
+      timeout: 15000,
+    });
   return {
     addToCart(
       dishId: string,

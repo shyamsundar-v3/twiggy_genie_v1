@@ -94,6 +94,10 @@ async function result(schema: z.ZodObject, run: () => Promise<unknown>) {
     };
   } catch (e) {
     const code = e && typeof e === "object" && "code" in e ? e.code : null;
+    if (typeof code === "string" && /^P\d{4}$/.test(code))
+      console.error("mcp.database", { code });
+    if (["P2028", "P2024", "P1001", "P1002", "P1008"].includes(String(code)))
+      return { isError: true, content: [{ type: "text" as const, text: "Database unavailable" }] };
     const text =
       e instanceof Error &&
       (conflicts.has(e.message) || e.message === "Invalid quantity")
@@ -168,8 +172,9 @@ function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
     },
     ({ dishId, quantity, mode, replaceDishId }) =>
       result(cart, async () => {
-        await service.addToCart(dishId, quantity, mode, replaceDishId);
-        return view.cart();
+        // Reuse the validated snapshot. The cart schema strips checkout fields.
+        const updated = await service.addToCart(dishId, quantity, mode, replaceDishId);
+        return updated ?? view.cart();
       }),
   );
   server.registerTool(

@@ -49,6 +49,8 @@ const botError = (s: string) =>
       "Invalid confirmation":
         "That preview expired or changed. Ask for a new preview.",
       "Empty cart": "Your cart is empty. Which dish would you like?",
+      "Database unavailable":
+        "The database took too long. Check your cart and orders before retrying.",
       "Model unavailable": "The chat model is missing its configuration.",
     }) as Record<string, string>
   )[s] ??
@@ -142,7 +144,7 @@ export function registerChat(api: Router, db: PrismaClient) {
         send("tool", { name, args: name === "place_order" ? {} : args });
         const r = await client.callTool({ name, arguments: args }, undefined, {
           signal,
-          timeout: 15000,
+          timeout: 30000,
         });
         send("result", { name, ms: Date.now() - start, failed: !!r.isError });
         if (r.isError || !r.structuredContent) {
