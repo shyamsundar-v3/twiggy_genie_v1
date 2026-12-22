@@ -223,7 +223,11 @@ export async function converse(
         say("Checkout needs a separate confirmation.");
         return;
       }
-      const data = await call(name, JSON.parse(c.function.arguments || "{}"));
+      // view_cart takes no arguments. Models sometimes attach a rationale.
+      const data = await call(
+        name,
+        name === "view_cart" ? {} : JSON.parse(c.function.arguments || "{}"),
+      );
       if (name === "add_to_cart") edited = true;
       messages.push({
         role: "tool",

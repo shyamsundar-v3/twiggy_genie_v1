@@ -208,9 +208,58 @@ export function registerChat(api: Router, db: PrismaClient) {
           /^(review(?: my| the)? cart|preview(?: order)?|checkout|check out|place my order)[.!]?$/i.test(
             message,
           );
+        const items = lines.parse(cart.items);
+        const increase = message.match(
+          /^increase (?:the )?quantity of (that|it|[a-z][a-z -]*?)(?: (?:with )?(?:price )?₹?(\d+)(?: price)?)?(?: to ([1-9]\d{0,5}))?[.!]?$/i,
+        );
+        const matches =
+          increase &&
+          items.filter(
+            (item) =>
+              (/^(it|that)$/i.test(increase[1]) ||
+                item.name.toLowerCase().endsWith(increase[1].toLowerCase())) &&
+              (!increase[2] || item.price === Number(increase[2])),
+          );
         if (/^(no|no thanks|don't order|stop)[.!]?$/i.test(message))
           say("No order placed. Your cart is unchanged.");
-        else if (direct)
+        else if (
+          /^(?:now )?i have (?:a )?(?:more|higher|larger) budget[.!]?$/i.test(
+            message,
+          )
+        )
+          say(
+            `Your profile budget is ₹${user.budget}. Use Budget to change it. What total should I stay within?`,
+          );
+        else if (increase && matches) {
+          if (matches.length !== 1)
+            say("Which cart item would you like to increase?");
+          else {
+            const item = matches[0];
+            const quantity = increase[3]
+              ? Number(increase[3])
+              : item.quantity + 1;
+            const total = items.reduce(
+              (sum, line) =>
+                sum + line.price * (line === item ? quantity : line.quantity),
+              0,
+            );
+            const limit = constraints.maxTotal ?? user.budget;
+            if (quantity <= item.quantity)
+              say(
+                `You already have ${item.quantity} × ${item.name}. What quantity would you like?`,
+              );
+            else if (total > limit)
+              say(
+                `That would bring your cart to ₹${total}, over your ₹${limit} budget. ${limit < user.budget ? "Specify a new order limit." : "Increase Budget in your profile to continue."}`,
+              );
+            else
+              await call("add_to_cart", {
+                dishId: item.dishId,
+                quantity,
+                mode: "set",
+              });
+          }
+        } else if (direct)
           await call("add_to_cart", {
             dishId: direct[2].toUpperCase(),
             quantity: Number(direct[1] ?? 1),

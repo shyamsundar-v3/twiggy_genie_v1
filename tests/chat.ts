@@ -113,6 +113,29 @@ export function chatTests(db: PrismaClient) {
       await send("yes", key);
       expect(await orders()).toBe(1);
     });
+    test("quantity edits respect updated profile budget and absolute quantities", async () => {
+      const { send, token } = await session();
+      const budget = (budget: number) =>
+        request(createApp(db))
+          .patch("/api/profile")
+          .set("Authorization", "Bearer " + token)
+          .send({ budget })
+          .expect(200);
+      await budget(500);
+      await send("add D0001");
+      expect((await send("increase the quantity of that")).text).toContain(
+        "₹686, over your ₹500",
+      );
+      expect((await send("now i have more budget")).text).toContain("₹500");
+      await budget(700);
+      expect(
+        (await send("increase the quantity of masala dosa with 343 price to 2"))
+          .pending.total,
+      ).toBe(686);
+      expect((await send("increase the quantity of that")).text).toContain(
+        "₹1029",
+      );
+    });
     test("above ₹2000 needs two distinct later confirmations", async () => {
       const { send, orders } = await session();
       const first = await send("add 6 D0001");
@@ -189,7 +212,7 @@ export function chatTests(db: PrismaClient) {
                 id: "id",
                 type: "function",
                 extra_content: { google: { thought_signature: "opaque" } },
-                function: { name: "view_cart", arguments: "{" },
+                function: { name: "view_cart", arguments: '{"reason":"check"' },
               },
             ],
           });
