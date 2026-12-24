@@ -165,7 +165,10 @@ export function registerChat(api: Router, db: PrismaClient) {
         /^(yes|confirm|place order|yes,? place (?:the )?order)[.!]?$/i.test(
           message,
         );
-      if (yes || approval) {
+      const loginPrompt = "Sign in or create an account to order. Your account has a separate cart.";
+      if ((yes || approval) && !user.email) {
+        say(loginPrompt);
+      } else if (yes || approval) {
         if (
           !yes ||
           !pending ||
@@ -210,14 +213,16 @@ export function registerChat(api: Router, db: PrismaClient) {
           );
         const items = lines.parse(cart.items);
         const increase = message.match(
-          /^increase (?:the )?quantity of (that|it|[a-z][a-z -]*?)(?: (?:with )?(?:price )?₹?(\d+)(?: price)?)?(?: to ([1-9]\d{0,5}))?[.!]?$/i,
+          /^increase (?:the )?quantity of (?:the )?(that|it|[a-z][a-z -]*?)(?: (?:with )?(?:price )?₹?(\d+)(?: price)?)?(?: to ([1-9]\d{0,5}))?[.!]?$/i,
         );
         const matches =
           increase &&
           items.filter(
             (item) =>
               (/^(it|that)$/i.test(increase[1]) ||
-                item.name.toLowerCase().endsWith(increase[1].toLowerCase())) &&
+                [item.name, item.name.replace(/\s*\([^)]*\)$/, "")].some((name) =>
+                  name.toLowerCase().endsWith(increase[1].toLowerCase()),
+                )) &&
               (!increase[2] || item.price === Number(increase[2])),
           );
         if (/^(no|no thanks|don't order|stop)[.!]?$/i.test(message))
@@ -285,7 +290,7 @@ export function registerChat(api: Router, db: PrismaClient) {
           if (!lines.parse(cart.items).length) say("Your cart is empty.");
           else {
             const p = await call("preview_order");
-            next = pendingSchema.parse({
+            if (user.email) next = pendingSchema.parse({
               ...p,
               key: randomUUID(),
               second: false,
@@ -310,7 +315,7 @@ export function registerChat(api: Router, db: PrismaClient) {
                 p.etaMinutes +
                 " min · " +
                 address.address +
-                "\nPlace this order?",
+                (user.email ? "\nPlace this order?" : "\n" + loginPrompt),
             );
           }
         }

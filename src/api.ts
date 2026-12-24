@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { registerChat } from "./chat.js";
 import { mcpEndpoint } from "./mcp.js";
 import { conflicts } from "./conflicts.js";
@@ -86,7 +87,7 @@ export function createApp(db: PrismaClient) {
     res.set("Cache-Control", "no-store");
     next();
   });
-  api.post("/eval/token", limit(db, "eval", evalLimit), async (req, res) => {
+  api.post(["/eval/token", "/guest"], limit(db, "eval", evalLimit), async (req, res) => {
     const p = profile.parse(req.body);
     if (Math.random() < 0.05)
       await pruneExpiredEvalUsers(db).catch(() =>
@@ -94,7 +95,10 @@ export function createApp(db: PrismaClient) {
       );
     const { token, record } = session();
     await db.user.create({
-      data: { ...(await centre(db, p.city)), ...p, tokens: { create: record } },
+      data: {
+        ...(req.path.toLowerCase().replace(/\/$/, "") === "/guest" ? { id: "guest-" + randomUUID() } : {}),
+        ...(await centre(db, p.city)), ...p, tokens: { create: record },
+      },
     });
     res.json({ token });
   });
@@ -220,6 +224,8 @@ const errors: ErrorRequestHandler = (err, _, res, _next) => {
     res.status(404).json({ error: "Not found" });
   else if (["P2002", "P2034"].includes(err.code))
     res.status(409).json({ error: "Conflict" });
+  else if (err.message === "Sign in to place an order")
+    res.status(403).json({ error: err.message });
   else if (conflicts.has(err.message))
     res.status(409).json({ error: err.message });
   else res.status(500).json({ error: "Internal error" });

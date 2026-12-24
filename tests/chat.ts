@@ -9,14 +9,16 @@ import { tighten } from "../src/agent.js";
 import { digest } from "../src/auth.js";
 export function chatTests(db: PrismaClient) {
   describe("Genie through real MCP", () => {
-    async function session() {
+    async function session(guest = false) {
       const http = request(createApp(db));
       const {
         body: { token },
       } = await http
-        .post("/api/eval/token")
-        .send({ city: "Bengaluru", diet: "veg", allergens: [], budget: 3000 })
-        .expect(200);
+        .post(guest ? "/api/guest" : "/api/auth/signup")
+        .send({ city: "Bengaluru", diet: "veg", allergens: [], budget: 3000,
+          ...(guest ? {} : { email: crypto.randomUUID() + "@example.com", password: "test-password" }),
+        })
+        .expect(guest ? 200 : 201);
       const { userId } = await db.token.findUniqueOrThrow({
         where: { digest: digest(token) },
       });
@@ -49,6 +51,20 @@ export function chatTests(db: PrismaClient) {
       }
       return { send, orders, userId, token };
     }
+    test("guests can edit a cart but cannot order through chat or HTTP", async () => {
+      const { send, orders, token } = await session(true);
+      await send("add D0008");
+      const result = await send("increase the quantity of the masala dosa");
+      expect(result.text).toContain("₹572");
+      expect(result.key).toBeUndefined();
+      expect((await send("yes")).text).toContain("Sign in");
+      const http = request(createApp(db));
+      const bearer = "Bearer " + token;
+      const preview = await http.post("/api/orders/preview").set("Authorization", bearer).expect(200);
+      await http.post("/api/orders").set("Authorization", bearer)
+        .send({ confirmationId: preview.body.confirmationId }).expect(403);
+      expect(await orders()).toBe(0);
+    });
     test("disconnect during stalled model releases the lease", async () => {
       const { token } = await session();
       const mock = createServer((req) => req.resume()).listen(0, "127.0.0.1");

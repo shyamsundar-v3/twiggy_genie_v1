@@ -219,3 +219,4 @@ export function commerce(
     },
   };
 }
+      if (userId.startsWith("guest-")) throw Error("Sign in to place an order");

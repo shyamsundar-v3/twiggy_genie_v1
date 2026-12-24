@@ -144,7 +144,7 @@ function App() {
       setMessages([...base, { role: "assistant", content, tools: [...tools] }]);
     draw();
     try {
-      if (!token) await account("eval/token", defaults);
+      if (!token) await account("guest", defaults);
       const r = await api("chat", { message, approval });
       const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "",
@@ -199,7 +199,7 @@ function App() {
           ...(address ? { address } : {}),
         });
       else {
-        if (!token) await account("eval/token", p);
+        if (!token) await account("guest", p);
         await api(
           "profile",
           { ...p, ...(address ? { address } : {}) },
@@ -313,7 +313,13 @@ function App() {
                 </div>
               ))
             )}
-            {pending && !busy && (
+            {!profile.email && cart?.items.length > 0 && !busy && (
+              <div className="approval">
+                <button className="primary" onClick={() => setModal("Sign in")}>Sign in to order</button>
+                <button onClick={() => setModal("Create account")}>Create account</button>
+              </div>
+            )}
+            {profile.email && pending && !busy && (
               <div className="approval">
                 <button className="primary" onClick={() => send("Yes")}>
                   {pending.second ? "Confirm again" : "Yes, place order"} ·{" "}
