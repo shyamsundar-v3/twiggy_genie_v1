@@ -34,7 +34,13 @@ type Cart = {
   total: number;
 };
 type Pending = { key: string; total: number; second: boolean };
-type Trace = { name: string; args: object; ms?: number; failed?: boolean };
+type Trace = {
+  callId?: string;
+  name: string;
+  args: object;
+  ms?: number;
+  failed?: boolean;
+};
 type Message = { role: string; content: string; tools?: Trace[] };
 type Order = { id: string; status: string; total: number; etaMinutes: number };
 const defaults: Profile = {
@@ -93,6 +99,7 @@ function App() {
     [cart, setCart] = useState<Cart>({ items: [], total: 0 }),
     [messages, setMessages] = useState<Message[]>([]),
     [busy, setBusy] = useState(false),
+    [saving, setSaving] = useState(false),
     [input, setInput] = useState(""),
     [pending, setPending] = useState<Pending | null>(null),
     [panel, setModal] = useState(""),
@@ -166,7 +173,12 @@ function App() {
           if (event === "cart") setCart(data);
           if (event === "text") content += data;
           if (event === "tool") tools.push(data);
-          if (event === "result") Object.assign(tools[tools.length - 1], data);
+          if (event === "result") {
+            const target = data.callId
+              ? tools.find((t) => t.callId === data.callId)
+              : tools[tools.length - 1];
+            if (target) Object.assign(target, data);
+          }
           if (event === "done") {
             setPending(data.pending);
             done = true;
@@ -184,6 +196,7 @@ function App() {
     }
   }
   async function save(form: HTMLFormElement) {
+    if (saving) return;
     const data = new FormData(form);
     const credentials = {
       email: data.get("email"),
@@ -196,26 +209,41 @@ function App() {
       allergens: data.getAll("allergens").map(String),
     };
     const address = String(data.get("address") ?? "").trim();
+    setSaving(true);
     try {
-      if (modal === "Sign in") await account("auth/login", credentials);
-      else if (modal === "Create account")
+      if (modal === "Sign in") {
+        await account("auth/login", credentials);
+        await refresh();
+      } else if (modal === "Create account") {
         await account("auth/signup", {
           ...p,
           ...credentials,
           ...(address ? { address } : {}),
         });
-      else {
-        await api(
-          "profile",
-          { ...p, ...(address ? { address } : {}) },
-          "PATCH",
-        );
+        await refresh();
+      } else {
+        const changes: Record<string, unknown> = {};
+        if (p.diet !== profile.diet) changes.diet = p.diet;
+        if (p.city !== profile.city) changes.city = p.city;
+        if (p.budget !== profile.budget) changes.budget = p.budget;
+        const prevAllergens = [...profile.allergens].sort().join(",");
+        const nextAllergens = [...p.allergens].sort().join(",");
+        if (nextAllergens !== prevAllergens) changes.allergens = p.allergens;
+        if (
+          address &&
+          address !==
+            (profile.address?.endsWith("city centre") ? "" : profile.address)
+        )
+          changes.address = address;
+        if (Object.keys(changes).length)
+          setProfile(await json("profile", changes, "PATCH"));
       }
-      await refresh();
       setModal("");
       setError("");
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setSaving(false);
     }
   }
   async function showOrders() {
@@ -558,8 +586,16 @@ function App() {
                     </fieldset>
                   </>
                 )}
-                <button className="primary" disabled={busy}>
-                  {auth ? modal : "Save preferences"}
+                <button className="primary" disabled={busy || saving}>
+                  {saving ? (
+                    <>
+                      <LoaderCircle className="spin" size={16} /> Saving…
+                    </>
+                  ) : auth ? (
+                    modal
+                  ) : (
+                    "Save preferences"
+                  )}
                 </button>
                 {!profile.email && (
                   <div className="switch">
@@ -569,7 +605,7 @@ function App() {
                         <button
                           type="button"
                           key={x}
-                          onClick={() => { setError(""); setModal(x); }}
+                          disabled={saving} onClick={() => { setError(""); setModal(x); }}
                         >
                           {x}
                         </button>

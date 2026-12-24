@@ -103,6 +103,21 @@ export function mcpTests(db: PrismaClient) {
       });
       await expect(client.listTools()).rejects.toThrow();
     });
+    test("allows configured origins by exact match", async () => {
+      const previous = process.env.MCP_ALLOWED_ORIGINS;
+      process.env.MCP_ALLOWED_ORIGINS = "https://app.example.test, https://second.example.test";
+      try {
+        const token = await issue();
+        for (const [origin, status] of [["https://app.example.test", 405], ["https://second.example.test", 405], ["https://app.example.test.invalid", 403]] as const) {
+          const response = await fetch(url, { method: "GET", headers: { authorization: "Bearer " + token, origin } });
+          expect(response.status).toBe(status);
+        }
+      } finally {
+        if (previous === undefined) delete process.env.MCP_ALLOWED_ORIGINS;
+        else process.env.MCP_ALLOWED_ORIGINS = previous;
+      }
+    });
+
     test("eight typed tools, full order journey, user isolation and replay", async () => {
       const a = await connect(await issue()),
         b = await connect(await issue());

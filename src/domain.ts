@@ -102,16 +102,70 @@ async function snapshot(
   userId: string,
   limits: Limits,
 ) {
-  const cart = await tx.cart.findUniqueOrThrow({
-    where: { userId },
-    include: {
-      user: true,
-      items: {
-        orderBy: { dishId: "asc" },
-        include: { dish: { include: { restaurant: true } } },
-      },
-    },
-  });
+  const rows = await tx.$queryRaw<
+    { version: number; user: User; items: Line[] }[]
+  >`
+    SELECT
+      c."version",
+      json_build_object(
+        'id', u."id",
+        'email', u."email",
+        'passwordHash', u."passwordHash",
+        'diet', u."diet",
+        'allergens', u."allergens",
+        'budget', u."budget",
+        'city', u."city",
+        'address', u."address",
+        'lat', u."lat",
+        'lng', u."lng"
+      ) AS "user",
+      COALESCE(
+        json_agg(
+          json_build_object(
+            'quantity', ci."quantity",
+            'dish', json_build_object(
+              'id', d."id",
+              'restaurant_id', d."restaurant_id",
+              'name', d."name",
+              'veg_type', d."veg_type",
+              'jain_friendly', d."jain_friendly",
+              'spice_level', d."spice_level",
+              'allergens', d."allergens",
+              'price', d."price",
+              'prep_minutes', d."prep_minutes",
+              'rating', d."rating",
+              'restaurant', json_build_object(
+                'id', r."id",
+                'name', r."name",
+                'city', r."city",
+                'cuisine', r."cuisine",
+                'description', '',
+                'lat', r."lat",
+                'lng', r."lng",
+                'rating', r."rating",
+                'open_hours', r."open_hours",
+                'is_open', r."is_open",
+                'price_band', r."price_band"
+              )
+            )
+          ) ORDER BY ci."dishId" ASC
+        ) FILTER (WHERE ci."dishId" IS NOT NULL),
+        '[]'::json
+      ) AS "items"
+    FROM "Cart" c
+    JOIN "User" u ON u."id" = c."userId"
+    LEFT JOIN "CartItem" ci ON ci."userId" = c."userId"
+    LEFT JOIN "Dish" d ON d."id" = ci."dishId"
+    LEFT JOIN "Restaurant" r ON r."id" = d."restaurant_id"
+    WHERE c."userId" = ${userId}
+    GROUP BY c."userId", u."id"
+  `;
+  const cart = rows[0];
+  if (!cart) {
+    const err = new Error("Not found") as Error & { code?: string };
+    err.code = "P2025";
+    throw err;
+  }
   const order = quote(cart.user, cart.items, limits);
   const digest = createHash("sha256")
     .update(JSON.stringify([userId, cart.version, order]))
@@ -189,6 +243,7 @@ export function commerce(
       });
     },
     place(id: string, acknowledged = false) {
+      if (userId.startsWith("guest-")) throw Error("Sign in to place an order");
       return atomic(async (tx) => {
         const { order, digest, needsAcknowledgement } = await snapshot(
           tx,
@@ -219,4 +274,3 @@ export function commerce(
     },
   };
 }
-      if (userId.startsWith("guest-")) throw Error("Sign in to place an order");

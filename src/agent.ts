@@ -60,6 +60,17 @@ export function tighten(previous: Limits, text: string): Limits {
     );
   return next;
 }
+let cachedClient: { key: string; llm: OpenAI } | null = null;
+function getClient(baseURL: string, apiKey: string) {
+  const key = `${baseURL}\0${apiKey}`;
+  if (cachedClient?.key !== key) {
+    cachedClient = {
+      key,
+      llm: new OpenAI({ baseURL, apiKey, maxRetries: 0, timeout: 45000 }),
+    };
+  }
+  return cachedClient.llm;
+}
 export async function converse(
   client: Client,
   history: Message[],
@@ -74,7 +85,7 @@ export async function converse(
     LLM_MODEL: model,
   } = process.env;
   if (!apiKey || !baseURL || !model) throw Error("Model unavailable");
-  const llm = new OpenAI({ baseURL, apiKey, maxRetries: 0, timeout: 45000 });
+  const llm = getClient(baseURL, apiKey);
   const allowed = new Set([
     "search_restaurants",
     "get_menu",
@@ -179,7 +190,10 @@ export async function converse(
       [];
     let content = "";
     const reasoningDetails: unknown[] = [];
+    const roundStart = Date.now();
+    let ttftMs: number | null = null;
     for await (const chunk of stream) {
+      if (ttftMs === null) ttftMs = Date.now() - roundStart;
       const delta = chunk.choices[0]?.delta;
       if (
         delta &&
@@ -204,6 +218,12 @@ export async function converse(
         c.function.arguments += d.function?.arguments ?? "";
       }
     }
+    console.info("genie.model.response", {
+      round,
+      ttftMs,
+      ms: Date.now() - roundStart,
+      toolCalls: calls.length,
+    });
     if (!calls.length) {
       if (!content.trim()) throw new Error("Empty model response");
       return;
@@ -216,6 +236,32 @@ export async function converse(
         ? { reasoning_details: reasoningDetails }
         : {}),
     });
+    const allReadOnly =
+      calls.length > 1 &&
+      calls.every(
+        (c) => allowed.has(c.function.name) && c.function.name !== "add_to_cart",
+      );
+    if (allReadOnly) {
+      const results = await Promise.all(
+        calls.map((c) => {
+          const name = c.function.name;
+          return call(
+            name,
+            name === "view_cart"
+              ? {}
+              : JSON.parse(c.function.arguments || "{}"),
+          );
+        }),
+      );
+      for (let i = 0; i < calls.length; i++) {
+        messages.push({
+          role: "tool",
+          tool_call_id: calls[i].id,
+          content: JSON.stringify(results[i]),
+        });
+      }
+      continue;
+    }
     let edited = false;
     for (const c of calls) {
       const name = c.function.name;

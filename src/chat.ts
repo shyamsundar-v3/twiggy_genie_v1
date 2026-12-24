@@ -49,6 +49,11 @@ const botError = (s: string) =>
       "Invalid confirmation":
         "That preview expired or changed. Ask for a new preview.",
       "Empty cart": "Your cart is empty. Which dish would you like?",
+      "Not found":
+        "I could not find that dish or restaurant. Ask me to check the menu first so I can use the exact dish ID.",
+      "Invalid quantity": "Please enter a valid whole-number quantity.",
+      "Conflict. Check your cart and order status.":
+        "A conflicting update happened. Check your cart and try again.",
       "Database unavailable":
         "The database took too long. Check your cart and orders before retrying.",
       "Model unavailable": "The chat model is missing its configuration.",
@@ -71,14 +76,27 @@ export function registerChat(api: Router, db: PrismaClient) {
     const digest: string = res.locals.auth.digest;
     const user: Profile = res.locals.auth.user;
     const lease = randomUUID();
-    const locked = await db.token.updateMany({
-      where: {
-        digest,
-        OR: [{ lease: null }, { leaseUntil: { lt: new Date() } }],
-      },
-      data: { lease, leaseUntil: new Date(Date.now() + 125000) },
-    });
-    if (!locked.count) {
+    const now = new Date();
+    const leaseUntil = new Date(now.getTime() + 125000);
+    // Atomically acquire the lease, read prior turn state, and clear pending in one DB round trip.
+    const lockedRows = await db.$queryRaw<
+      { chat: unknown; pending: unknown; constraints: unknown }[]
+    >`
+      WITH prev AS (
+        SELECT "digest", "chat", "pending", "constraints"
+        FROM "Token"
+        WHERE "digest" = ${digest}
+          AND ("lease" IS NULL OR "leaseUntil" < ${now})
+        FOR UPDATE
+      )
+      UPDATE "Token" t
+      SET "lease" = ${lease}, "leaseUntil" = ${leaseUntil}, "pending" = NULL
+      FROM prev
+      WHERE t."digest" = prev."digest"
+      RETURNING prev."chat", prev."pending", prev."constraints"
+    `;
+    const state = lockedRows[0];
+    if (!state) {
       res.status(409).json({ error: "A turn is already running" });
       return;
     }
@@ -103,18 +121,19 @@ export function registerChat(api: Router, db: PrismaClient) {
     let cart: Record<string, unknown> = {};
     let changed = false;
     try {
-      const state = await db.token.findUniqueOrThrow({ where: { digest } });
       history = (state.chat as unknown as Message[]).slice(-20);
       history.push({ role: "user", content: message });
       const pending = pendingSchema.nullable().parse(state.pending);
-      constraints = tighten(state.constraints as Limits, message);
+      const prevConstraints = (state.constraints as Limits) ?? {};
+      constraints = tighten(prevConstraints, message);
       if (constraints.maxTotal !== undefined)
         constraints.maxTotal = Math.min(constraints.maxTotal, user.budget);
-      // Consume the previous challenge before contacting MCP. A new prompt invalidates it.
-      await db.token.update({
-        where: { digest, lease },
-        data: { pending: Prisma.DbNull, constraints },
-      });
+      // Persist tightened constraints before contacting MCP only when they changed.
+      if (JSON.stringify(constraints) !== JSON.stringify(prevConstraints))
+        await db.token.update({
+          where: { digest, lease },
+          data: { constraints },
+        });
       res.set({
         "Content-Type": "application/x-ndjson; charset=utf-8",
         "Cache-Control": "no-store, no-transform",
@@ -140,13 +159,23 @@ export function registerChat(api: Router, db: PrismaClient) {
       );
       const call: Call = async (name, args = {}) => {
         signal.throwIfAborted();
+        const callId = randomUUID();
         const start = Date.now();
-        send("tool", { name, args: name === "place_order" ? {} : args });
+        send("tool", {
+          callId,
+          name,
+          args: name === "place_order" ? {} : args,
+        });
         const r = await client.callTool({ name, arguments: args }, undefined, {
           signal,
           timeout: 30000,
         });
-        send("result", { name, ms: Date.now() - start, failed: !!r.isError });
+        send("result", {
+          callId,
+          name,
+          ms: Date.now() - start,
+          failed: !!r.isError,
+        });
         if (r.isError || !r.structuredContent) {
           const first = Array.isArray(r.content) ? r.content[0] : null;
           throw Error(first?.text ?? "Tool failed");
