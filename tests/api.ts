@@ -6,6 +6,21 @@ import { digest } from "../src/auth.js";
 export function apiTests(db: PrismaClient) {
   describe("Commerce HTTP", () => {
     const http = request(createApp(db));
+    test("a returning browser always gets fresh HTML after a deployment", async () => {
+      // Source HTML is available even before the Vite build runs.
+      const site = request(createApp(db, "web"));
+      for (const path of ["/", "/index.html"]) {
+        const first = await site.get(path).expect(200);
+        const next = await site.get(path)
+          .set("If-None-Match", first.headers.etag ?? 'W/"old-build"')
+          .set("If-Modified-Since", first.headers["last-modified"] ?? new Date().toUTCString())
+          .expect(200);
+        expect(next.headers["cache-control"]).toBe("no-store");
+        expect(next.headers.etag).toBeUndefined();
+        expect(next.headers["last-modified"]).toBeUndefined();
+        expect(next.text).toContain('id="root"');
+      }
+    });
     test("Helmet protects health, API and MCP responses", async () => {
       for (const response of [
         await http.get("/health").expect(200),

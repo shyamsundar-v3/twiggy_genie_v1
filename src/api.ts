@@ -74,10 +74,19 @@ function coordinates(p: { lat?: number; lng?: number }) {
   if ((p.lat === undefined) !== (p.lng === undefined))
     throw Error("Incomplete coordinates");
 }
-export function createApp(db: PrismaClient) {
+export function createApp(db: PrismaClient, staticRoot = "public") {
   const app = express();
   app.use(helmet());
-  app.use(express.static("public"));
+  // Vercel normalizes file timestamps. Equal-length HTML builds can share a
+  // weak ETag even when the hashed bundle names changed between deployments.
+  app.get(["/", "/index.html"], express.static(staticRoot, {
+    etag: false,
+    lastModified: false,
+    setHeaders(res, path) {
+      if (path.endsWith(".html")) res.setHeader("Cache-Control", "no-store");
+    },
+  }));
+  app.use(express.static(staticRoot, { index: false }));
   app.all("/mcp", ...mcpEndpoint(db));
   app.use(express.json({ limit: "16kb" }));
   app.get("/health", (_, res) => {
