@@ -40,6 +40,8 @@ const filters = z.strictObject({
     .optional(),
   minRating: z.coerce.number().min(0).max(5).optional(),
   maxPrice: z.coerce.number().positive().optional(),
+  minSpice: z.coerce.number().int().min(0).max(5).optional(),
+  maxSpice: z.coerce.number().int().min(0).max(5).optional(),
   maxEta: z.coerce.number().positive().optional(),
 });
 const edit = z.strictObject({

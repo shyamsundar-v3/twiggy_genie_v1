@@ -231,6 +231,162 @@ export function chatTests(db: PrismaClient) {
         mock.closeAllConnections();
       }
     });
+    test("time units never set money and strict ETA uses whole minutes", () => {
+      expect(tighten({}, "within 1.5 hours")).toEqual({ maxEta: 90 });
+      expect(tighten({}, "30-minute delivery")).toEqual({ maxEta: 30 });
+      expect(tighten({}, "Under 30 minutes")).toEqual({ maxEta: 29 });
+      expect(tighten({ maxTotal: 500 }, "delivered within 30 minutes")).toEqual(
+        { maxEta: 30, maxTotal: 500 },
+      );
+      expect(tighten({}, "within 1 hr under ₹1,000")).toEqual({
+        maxEta: 60,
+        maxTotal: 999,
+      });
+      expect(
+        tighten(
+          {},
+          "spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+        ),
+      ).toMatchObject({
+        maxTotal: 299,
+        maxEta: 30,
+        minSpice: 3,
+        allergens: ["peanut"],
+        diet: "veg",
+      });
+      expect(tighten({}, "spice level under 3")).toEqual({
+        minSpice: 0,
+        maxSpice: 2,
+      });
+    });
+    test("session diet and allergies only tighten", () => {
+      const phrases = [
+        "I can’t have dairy",
+        "I don’t eat gluten",
+        "peanuts make me sick",
+        "nothing with egg",
+      ];
+      const restrictions = phrases.reduce(tighten, {});
+      expect(restrictions).toEqual({
+        allergens: ["dairy", "gluten", "peanut", "egg"],
+      });
+      expect(tighten({}, "I’m not vegetarian")).toEqual({});
+      expect(tighten({ diet: "jain" }, "I’m not vegetarian")).toEqual({
+        diet: "jain",
+      });
+      expect(tighten({}, "I'm vegan")).toEqual({
+        diet: "veg",
+        allergens: ["dairy"],
+      });
+    });
+    test("vegan session excludes dairy from menus and cart through MCP", async () => {
+      const { send } = await session();
+      vi.stubEnv("LLM_API_KEY", "");
+      try {
+        await send("I’m vegan");
+        const result = await send("add D0751");
+        expect(result.text).toContain("allergy");
+        expect(result.key).toBeUndefined();
+        expect((await send("Show me desserts under ₹250")).text).not.toContain(
+          "Gulab Jamun [D0751]",
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+    test("new delivery or spice restrictions block existing previews, placement and new adds", async () => {
+      const { send, token } = await session();
+      const auth = "Bearer " + token;
+      const http = request(createApp(db));
+      const post = (path: string, body: object = {}) =>
+        http
+          .post("/api/" + path)
+          .set("Authorization", auth)
+          .send(body);
+      await send("add D0008");
+      const { body } = await post("orders/preview").expect(200);
+      vi.stubEnv("LLM_API_KEY", "");
+      try {
+        await send("delivered within 30 minutes");
+        expect((await send("review cart")).text).toContain("delivery limit");
+        await post("orders", { confirmationId: body.confirmationId }).expect(
+          409,
+          { error: "ETA exceeded" },
+        );
+        await post("cart", { dishId: "D0008", quantity: 1 }).expect(409, {
+          error: "ETA exceeded",
+        });
+        const menu = await http
+          .get("/api/restaurants/R001/menu")
+          .set("Authorization", auth)
+          .expect(200);
+        expect(
+          menu.body.dishes.every(
+            (d: { etaMinutes: number }) => d.etaMinutes <= 30,
+          ),
+        ).toBe(true);
+        await send("within 60 minutes, spice level at least 4");
+        await post("orders/preview").expect(409, { error: "Spice conflict" });
+        await post("orders", { confirmationId: body.confirmationId }).expect(
+          409,
+          { error: "Spice conflict" },
+        );
+        await post("cart", { dishId: "D0008", quantity: 1 }).expect(409, {
+          error: "Spice conflict",
+        });
+        const spicy = await http
+          .get("/api/restaurants/R001/menu")
+          .set("Authorization", auth)
+          .expect(200);
+        expect(spicy.body.dishes.length).toBeGreaterThan(0);
+        expect(
+          spicy.body.dishes.every(
+            (d: { spice_level: number }) => d.spice_level >= 4,
+          ),
+        ).toBe(true);
+        await http
+          .get("/api/restaurants?maxSpice=2")
+          .set("Authorization", auth)
+          .expect(200, []);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+    test("explicit order limit overrides a ₹500 default, resets, and cancellation checks ownership", async () => {
+      const { send, token, userId, orders } = await session();
+      await request(createApp(db))
+        .patch("/api/profile")
+        .set("Authorization", "Bearer " + token)
+        .send({ budget: 500 })
+        .expect(200);
+      await send("budget of ₹2,500");
+      const preview = await send("add 6 D0001");
+      expect(preview.pending.total).toBe(2058);
+      const extra = await send("yes", preview.key);
+      expect(extra.pending.second).toBe(true);
+      expect(await orders()).toBe(0);
+      await send("yes", extra.key);
+      const order = await db.order.findFirstOrThrow({ where: { userId } });
+      const other = await session();
+      const denied = await other.send("cancel order " + order.id);
+      expect(denied.tools).toContain("cancel_order");
+      expect(denied.text).toContain("couldn’t find");
+      const cancelled = await send("cancel my order");
+      expect(cancelled.tools).toContain("cancel_order");
+      expect(cancelled.text).toContain("Cancelled order " + order.id);
+      expect(
+        (
+          await db.order.findUniqueOrThrow({
+            where: { userId_id: { userId, id: order.id } },
+          })
+        ).cancelledAt,
+      ).not.toBeNull();
+      expect((await send("Cancel order " + order.id)).text).toContain(
+        "no longer",
+      );
+      expect((await send("add 2 D0001")).text).toContain("budget");
+      expect((await send("cancel my order")).text).toContain("Which order");
+    });
     test("disconnect during stalled model releases the lease", async () => {
       const { token } = await session();
       const mock = createServer((req) => req.resume()).listen(0, "127.0.0.1");

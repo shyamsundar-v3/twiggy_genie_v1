@@ -6,6 +6,8 @@ export const conflicts = new Set([
   "Diet conflict",
   "Mixed restaurants",
   "Budget exceeded",
+  "ETA exceeded",
+  "Spice conflict",
   "Restaurant unavailable",
   "Cancellation unavailable",
 ]);

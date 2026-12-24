@@ -81,6 +81,23 @@ export function mcpTests(db: PrismaClient) {
       expect(result.isError).toBe(true);
       expect((await ok(c, "view_cart")).items).toEqual([]);
     });
+    test("MCP search applies inclusive spice bounds alongside delivery time", async () => {
+      const client = await connect(await issue());
+      const args = { q: "Masala Dosa (Regular)", minSpice: 2, maxSpice: 2 };
+      const matches = await ok(client, "search_restaurants", args);
+      expect(matches.restaurants).toContainEqual(
+        expect.objectContaining({ id: "R001" }),
+      );
+      for (const filter of [{ minSpice: 3, maxSpice: 5 }, { maxEta: 30 }]) {
+        const result = await ok(client, "search_restaurants", {
+          ...args,
+          ...filter,
+        });
+        expect(result.restaurants).not.toContainEqual(
+          expect.objectContaining({ id: "R001" }),
+        );
+      }
+    });
     test("missing and invalid tokens fail initialization and every HTTP method", async () => {
       for (const token of [undefined, "a".repeat(64)]) {
         await expect(connect(token)).rejects.toThrow();

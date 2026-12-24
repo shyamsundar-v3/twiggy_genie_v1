@@ -489,6 +489,18 @@ function App() {
                       {o.status.replaceAll("_", " ")} · {rupees(o.total)}
                     </b>
                     <p>{o.id}</p>
+                    {["PLACED", "ACCEPTED"].includes(o.status) && (
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          if (!window.confirm("Cancel order " + o.id + " for " + rupees(o.total) + "?")) return;
+                          setModal("");
+                          void send("Cancel order " + o.id);
+                        }}
+                      >
+                        Cancel order
+                      </button>
+                    )}
                   </div>
                 ))
               ) : (

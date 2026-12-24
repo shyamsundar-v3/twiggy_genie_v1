@@ -37,6 +37,11 @@ const lines = z.array(
 const botError = (s: string) =>
   (
     ({
+      "ETA exceeded":
+        "That cart would arrive later than your delivery limit. Try another dish or give me a new time limit.",
+      "Spice conflict": "That cart doesn’t match your requested spice level.",
+      "Cancellation unavailable":
+        "This order can no longer be cancelled. Check Orders for its current status.",
       "Budget exceeded":
         "That exceeds your budget. Try a smaller quantity or a cheaper option.",
       "Allergen conflict":
@@ -122,14 +127,13 @@ export function registerChat(api: Router, db: PrismaClient) {
     let cart: Record<string, unknown> = {};
     let changed = false;
     let choices: Message["choices"];
+    let placedOrderId: string | undefined;
     try {
       history = (state.chat as unknown as Message[]).slice(-20);
       history.push({ role: "user", content: message });
       const pending = pendingSchema.nullable().parse(state.pending);
       const prevConstraints = (state.constraints as Limits) ?? {};
       constraints = tighten(prevConstraints, message);
-      if (constraints.maxTotal !== undefined)
-        constraints.maxTotal = Math.min(constraints.maxTotal, user.budget);
       // Persist tightened constraints before contacting MCP only when they changed.
       if (JSON.stringify(constraints) !== JSON.stringify(prevConstraints))
         await db.token.update({
@@ -198,7 +202,31 @@ export function registerChat(api: Router, db: PrismaClient) {
         );
       const loginPrompt =
         "Sign in or create an account to order. Your account has a separate cart.";
-      if ((yes || approval) && !user.email) {
+      // Cancellation requires an explicit command. Never accept a model-supplied order ID.
+      const cancel = message.match(
+        /^(?:please )?cancel(?: (?:my|the|that|this|last|my last))?(?: order)?(?: id)?(?:[ :#]+([a-f0-9-]{36}))?[.!]?$/i,
+      );
+      if (cancel && !approval) {
+        const id = cancel[1] ?? history.at(-2)?.placedOrderId;
+        if (!user.email) say("Sign in to cancel an order.");
+        else if (!id || !z.uuid().safeParse(id).success)
+          say(
+            "Which order should I cancel? Send “cancel order” followed by the ID from Orders.",
+          );
+        else {
+          try {
+            const result = await call("cancel_order", {
+              orderId: id.toLowerCase(),
+            });
+            say("Cancelled order " + result.orderId + ".");
+            send("order", result);
+          } catch (error) {
+            if (error instanceof Error && error.message === "Not found")
+              say("I couldn’t find that order in your account.");
+            else throw error;
+          }
+        }
+      } else if ((yes || approval) && !user.email) {
         say(loginPrompt);
       } else if (yes || approval) {
         if (
@@ -230,9 +258,13 @@ export function registerChat(api: Router, db: PrismaClient) {
               " minutes. Order ID " +
               result.orderId,
           );
+          placedOrderId = String(result.orderId);
+          constraints = {
+            diet: constraints.diet,
+            allergens: constraints.allergens,
+          };
           send("order", result);
           await call("view_cart");
-          constraints = { ...constraints, maxTotal: undefined };
         }
       } else {
         const direct = message.match(
@@ -266,7 +298,7 @@ export function registerChat(api: Router, db: PrismaClient) {
           )
         )
           say(
-            `Your profile budget is ₹${user.budget}. Use Budget to change it. What total should I stay within?`,
+            `Your profile budget is ₹${user.budget}. What total should I stay within?`,
           );
         else if (increase && matches) {
           if (matches.length !== 1)
@@ -288,7 +320,7 @@ export function registerChat(api: Router, db: PrismaClient) {
               );
             else if (total > limit)
               say(
-                `That would bring your cart to ₹${total}, over your ₹${limit} budget. ${limit < user.budget ? "Specify a new order limit." : "Increase Budget in your profile to continue."}`,
+                `That would bring your cart to ₹${total}, over your ₹${limit} budget. Specify a new order limit to continue.`,
               );
             else
               await call("add_to_cart", {
@@ -349,9 +381,7 @@ export function registerChat(api: Router, db: PrismaClient) {
                     ", above your ₹" +
                     limit +
                     " order limit. " +
-                    (limit < user.budget
-                      ? "What order limit should I use?"
-                      : "Change your budget in Preferences or choose fewer items."),
+                    "What order limit should I use?",
                 );
               } else {
                 const [first, ...additional] = selected.map((c) => ({
@@ -381,7 +411,7 @@ export function registerChat(api: Router, db: PrismaClient) {
               city: user.city,
               diet: user.diet,
               allergens: user.allergens,
-              budget: user.budget,
+              budget: limit,
               constraints,
               cart,
             };
@@ -478,6 +508,7 @@ export function registerChat(api: Router, db: PrismaClient) {
         role: "assistant",
         content: answer,
         ...(choices ? { choices } : {}),
+        ...(placedOrderId ? { placedOrderId } : {}),
       });
       const saved = await db.token.updateMany({
         where: { digest, lease },

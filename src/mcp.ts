@@ -126,13 +126,15 @@ function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
     "search_restaurants",
     {
       description:
-        "Search your city by dish or restaurant (q), cuisine, veg, restaurant rating, rupees and ETA in minutes. Check is_open before ordering.",
+        "Search your city by dish or restaurant (q), cuisine, veg, restaurant rating, rupees, inclusive minSpice/maxSpice (0–5) and ETA in minutes. Check is_open before ordering.",
       inputSchema: z.strictObject({
         q: z.string().max(100).optional(),
         cuisine: z.string().max(80).optional(),
         veg: z.boolean().optional(),
         minRating: z.number().min(0).max(5).optional(),
         maxPrice: z.number().positive().optional(),
+        minSpice: z.number().int().min(0).max(5).optional(),
+        maxSpice: z.number().int().min(0).max(5).optional(),
         maxEta: z.number().positive().optional(),
       }),
       outputSchema: search,

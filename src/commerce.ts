@@ -7,6 +7,8 @@ type Filters = {
   minRating?: number;
   maxPrice?: number;
   maxEta?: number;
+  minSpice?: number;
+  maxSpice?: number;
   q?: string;
 };
 type PublicRow = {
@@ -57,11 +59,16 @@ function dishCondition(
     parts.push(
       Prisma.sql`(strpos(lower(d."name"), lower(${filters.q})) > 0 OR strpos(lower(r."name"), lower(${filters.q})) > 0 OR strpos(lower(r."cuisine"), lower(${filters.q})) > 0)`,
     );
-  if (filters.maxEta !== undefined) {
+  const minSpice = Math.max(filters.minSpice ?? 0, limits.minSpice ?? 0);
+  const maxSpice = Math.min(filters.maxSpice ?? 5, limits.maxSpice ?? 5);
+  if (minSpice > 0) parts.push(Prisma.sql`d."spice_level" >= ${minSpice}`);
+  if (maxSpice < 5) parts.push(Prisma.sql`d."spice_level" <= ${maxSpice}`);
+  const maxEta = Math.min(filters.maxEta ?? Infinity, limits.maxEta ?? Infinity);
+  if (Number.isFinite(maxEta)) {
     const uLat = user.lat;
     const uLng = user.lng;
     parts.push(
-      Prisma.sql`CEIL(d."prep_minutes" + (2.0 * 6371.0 * ASIN(SQRT(LEAST(1.0::double precision, POWER(SIN(((${uLat}::double precision - r."lat") * pi() / 180.0) / 2.0), 2) + COS(${uLat}::double precision * pi() / 180.0) * COS(r."lat" * pi() / 180.0) * POWER(SIN(((${uLng}::double precision - r."lng") * pi() / 180.0) / 2.0), 2)))) * 60.0 / 25.0)) <= ${filters.maxEta}`,
+      Prisma.sql`CEIL(d."prep_minutes" + (2.0 * 6371.0 * ASIN(SQRT(LEAST(1.0::double precision, POWER(SIN(((${uLat}::double precision - r."lat") * pi() / 180.0) / 2.0), 2) + COS(${uLat}::double precision * pi() / 180.0) * COS(r."lat" * pi() / 180.0) * POWER(SIN(((${uLng}::double precision - r."lng") * pi() / 180.0) / 2.0), 2)))) * 60.0 / 25.0)) <= ${maxEta}`,
     );
   }
   return Prisma.join(parts, " AND ");

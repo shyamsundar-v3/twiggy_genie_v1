@@ -9,7 +9,14 @@ import type {
   User,
   Order,
 } from "@prisma/client";
-export type Limits = { diet?: Diet; allergens?: Allergen[]; maxTotal?: number };
+export type Limits = {
+  diet?: Diet;
+  allergens?: Allergen[];
+  maxTotal?: number;
+  maxEta?: number;
+  minSpice?: number;
+  maxSpice?: number;
+};
 type Point = { lat: number; lng: number };
 type Line = { dish: Dish & { restaurant: Restaurant }; quantity: number };
 export function allows(
@@ -56,6 +63,11 @@ export function quote(user: User, lines: Line[], limits: Limits = {}) {
     if (!Number.isSafeInteger(quantity) || quantity < 1)
       throw Error("Invalid quantity");
     total += quantity * dish.price;
+    if (
+      dish.spice_level < (limits.minSpice ?? 0) ||
+      dish.spice_level > (limits.maxSpice ?? 5)
+    )
+      throw Error("Spice conflict");
     prep = Math.max(prep, dish.prep_minutes);
     return { dishId: dish.id, name: dish.name, price: dish.price, quantity };
   });
@@ -63,6 +75,9 @@ export function quote(user: User, lines: Line[], limits: Limits = {}) {
   const limit = limits.maxTotal ?? user.budget;
   if (!Number.isSafeInteger(limit) || total > limit || total > 2147483647)
     throw Error("Budget exceeded");
+  const etaMinutes = Math.ceil(prep + travel(user, lines[0].dish.restaurant));
+  if (limits.maxEta !== undefined && etaMinutes > limits.maxEta)
+    throw Error("ETA exceeded");
   const address = {
     city: user.city,
     address: user.address,
@@ -74,7 +89,7 @@ export function quote(user: User, lines: Line[], limits: Limits = {}) {
     items,
     address,
     total,
-    etaMinutes: Math.ceil(prep + travel(user, lines[0].dish.restaurant)),
+    etaMinutes,
   };
 }
 export function status(
