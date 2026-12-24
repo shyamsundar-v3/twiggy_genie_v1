@@ -26,6 +26,41 @@ export function liveTests(db: PrismaClient) {
       .expect(201);
     return "Bearer " + token;
   }
+  test("an empty group lets the first dish choose the restaurant", async () => {
+    const host = await account(),
+      friend = await account();
+    const {
+      body: { key },
+    } = await http
+      .post("/api/group")
+      .set("Authorization", host)
+      .send({})
+      .expect(201);
+    const headers = {
+      Authorization: friend,
+      "X-Group-Key": key,
+      "X-Group-Restaurant": "R001",
+    };
+    const { body } = await http.get("/api/group/cart").set(headers).expect(200);
+    expect(body.cart.items).toEqual([]);
+    expect(body.restaurants.length).toBeGreaterThan(1);
+    expect(body.restaurant).toBe("Chaat Hub 1");
+    const add = (dishId: string) =>
+      http.post("/api/group/cart").set(headers).send({ dishId, quantity: 1 });
+    await add("D0002").expect(409);
+    const first = await add("D0008").expect(200);
+    expect(first.body.cart.total).toBe(286);
+    expect(first.body.restaurants).toEqual([]);
+    const locked = await http
+      .get("/api/group/cart")
+      .set({ ...headers, "X-Group-Restaurant": "R031" })
+      .expect(200);
+    expect(locked.body.restaurantId).toBe("R001");
+    await add("D0751").expect(409);
+    expect(
+      (await http.get("/api/cart").set("Authorization", host)).body.total,
+    ).toBe(286);
+  });
   test("an invite is scoped to one cart and restaurant, with fresh host confirmation required", async () => {
     const host = await account(),
       friend = await account();
@@ -34,7 +69,7 @@ export function liveTests(db: PrismaClient) {
         .post("/api/" + path)
         .set("Authorization", host)
         .send(data);
-    await post("group").expect(409);
+
     await post("cart", { dishId: "D0001", quantity: 1 }).expect(200);
     const old = await post("orders/preview").expect(200);
     const {

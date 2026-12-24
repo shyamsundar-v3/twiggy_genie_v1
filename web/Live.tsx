@@ -141,12 +141,24 @@ type Shared = {
   cart: Cart;
   owner: boolean;
   restaurant: string;
+  restaurantId: string | null;
+  restaurants: { id: string; name: string; cuisine: string }[];
   dishes: Dish[];
   expiresAt: string;
 };
-const group = (api: Api, key: string, addition?: object, brief = false) =>
+const group = (
+  api: Api,
+  key: string,
+  addition?: object,
+  brief = false,
+  restaurantId?: string,
+) =>
   api("group/cart", addition, addition ? "POST" : "GET", {
-    headers: { "X-Group-Key": key, ...(brief ? { "X-Cart-Only": "1" } : {}) },
+    headers: {
+      "X-Group-Key": key,
+      ...(restaurantId ? { "X-Group-Restaurant": restaurantId } : {}),
+      ...(brief ? { "X-Cart-Only": "1" } : {}),
+    },
   }).then((r) => r.json() as Promise<Shared>);
 
 function sameCart(a: Cart, b: Cart) {
@@ -237,6 +249,10 @@ export function Share({
     <div className="sharing">
       {key ? (
         <>
+          <a className="groupAction" href={url}>
+            <Users size={18} />
+            Open group order
+          </a>
           <button
             onClick={async () => {
               try {
@@ -262,13 +278,12 @@ export function Share({
         </>
       ) : (
         <button
-          disabled={saving || busy || !cart.items.length}
+          className="groupAction"
+          disabled={saving || busy}
           onClick={toggle}
         >
           <Users size={16} />
-          {cart.items.length
-            ? "Start group order"
-            : "Add a dish to start a group"}
+          {saving ? "Creating link…" : "Start group order"}
         </button>
       )}
       {message && <small role="status">{message}</small>}
@@ -288,13 +303,20 @@ export function Join({
   const [data, set] = useState<Shared>(),
     [notice, say] = useState(""),
     [busy, save] = useState(false);
+  const [selected, select] = useState("");
   const [closed, close] = useState(false);
   useEffect(() => {
     if (busy || closed) return;
     let stopped = false;
     async function load() {
       try {
-        const result = await group(api, invite, undefined, !!data);
+        const result = await group(
+          api,
+          invite,
+          undefined,
+          !!data?.cart.items.length,
+          selected,
+        );
         if (stopped) return;
         set((old) => ({ ...old, ...result }));
       } catch (e) {
@@ -310,11 +332,17 @@ export function Join({
       stopped = true;
       clearInterval(timer);
     };
-  }, [busy, closed, !!data]);
+  }, [busy, closed, !!data?.cart.items.length, selected]);
   async function add(d: Dish) {
     save(true);
     try {
-      const result = await group(api, invite, { dishId: d.id, quantity: 1 });
+      const result = await group(
+        api,
+        invite,
+        { dishId: d.id, quantity: 1 },
+        false,
+        data?.restaurantId ?? undefined,
+      );
       set(result);
       say("Added " + d.name + " to the shared cart.");
     } catch (e) {
@@ -350,6 +378,29 @@ export function Join({
             </small>
             {!data.owner && (
               <>
+                {!!data.restaurants.length && (
+                  <label className="groupSelect">
+                    Choose a restaurant
+                    <select
+                      value={data.restaurantId ?? ""}
+                      disabled={busy}
+                      onChange={(e) => {
+                        select(e.target.value);
+                        set(undefined);
+                        say("");
+                      }}
+                    >
+                      {data.restaurants.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} · {r.cuisine}
+                        </option>
+                      ))}
+                    </select>
+                    <small>
+                      The first dish sets the restaurant for everyone.
+                    </small>
+                  </label>
+                )}
                 <h3>Add your dishes</h3>
                 {!data.dishes.length && (
                   <p>No dishes match your preferences.</p>

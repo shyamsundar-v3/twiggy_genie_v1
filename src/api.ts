@@ -219,7 +219,7 @@ export function createApp(db: PrismaClient, staticRoot = "public") {
   app.use(errors);
   return app;
 }
-const errors: ErrorRequestHandler = (err, _, res, _next) => {
+const errors: ErrorRequestHandler = (err, req, res, _next) => {
   if (res.headersSent) {
     res.end();
     return;
@@ -233,6 +233,8 @@ const errors: ErrorRequestHandler = (err, _, res, _next) => {
     )
   )
     res.status(400).json({ error: "Invalid request" });
+  else if (["P2021","P2022"].includes(err.code) && req.originalUrl.startsWith("/api/group"))
+    res.status(503).json({error:"Group orders need a database update. Please try again after the migration."});
   else if (["P2025", "P2003"].includes(err.code))
     res.status(404).json({ error: "Not found" });
   else if (["P2002", "P2034"].includes(err.code))

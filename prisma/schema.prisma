@@ -101,7 +101,7 @@ model GroupInvite {
   sessionDigest String   @unique
   session       Token    @relation(fields: [sessionDigest], references: [digest], onDelete: Cascade)
   digest        String   @unique
-  restaurantId  String
+  restaurantId  String?
   expiresAt     DateTime
 }
 

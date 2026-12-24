@@ -81,7 +81,13 @@ export function registerLive(api: Router, db: PrismaClient) {
     await db.$transaction(
       async (tx) => {
         const { restaurantId } = await catalogue(tx, user, {}).cart();
-        if (!restaurantId) throw Error("Empty cart");
+        if (!restaurantId) {
+          await tx.cart.upsert({
+            where: { userId: user.id },
+            create: { userId: user.id },
+            update: {},
+          });
+        }
         const data = {
           sessionDigest,
           digest: digest(key),
@@ -146,12 +152,34 @@ export function registerLive(api: Router, db: PrismaClient) {
           const hostLimits = (constraints ?? {}) as Limits;
           const view = catalogue(tx, host, hostLimits);
           const cart = await view.cart();
-          if (cart.restaurantId !== invite.restaurantId) return null;
+          if (invite.restaurantId && cart.restaurantId !== invite.restaurantId)
+            return null;
           const owner = host.id === friend.id;
           // Only cart lines and public menu fields cross this boundary.
           const shared = { cart, expiresAt: invite.expiresAt, owner };
           if (req.get("X-Cart-Only") === "1" && !addition) return shared;
-          const menu = await view.menu(invite.restaurantId);
+          // No restaurant is reserved until the first successful cart edit.
+          const restaurants = cart.restaurantId
+            ? []
+            : (await view.search({}))
+                .filter((r) => r.is_open)
+                .map(({ id, name, cuisine }) => ({ id, name, cuisine }));
+          const requested = req.get("X-Group-Restaurant");
+          const restaurantId =
+            cart.restaurantId ??
+            restaurants.find((r) => r.id === requested)?.id ??
+            restaurants[0]?.id;
+          if (!restaurantId) {
+            if (addition) throw Error("Dish unavailable");
+            return {
+              ...shared,
+              restaurants,
+              restaurant: "No open restaurants",
+              restaurantId: null,
+              dishes: [],
+            };
+          }
+          const menu = await view.menu(restaurantId);
           if (!menu?.is_open) throw Error("Restaurant unavailable");
           const blocked = new Set([
             ...friend.allergens,
@@ -177,6 +205,8 @@ export function registerLive(api: Router, db: PrismaClient) {
           }
           return {
             ...shared,
+            restaurants: shared.cart.restaurantId ? [] : restaurants,
+            restaurantId,
             restaurant: menu.name,
             dishes: dishes.map(
               ({ id, name, price, allergens, veg_type, spice_level }) => ({

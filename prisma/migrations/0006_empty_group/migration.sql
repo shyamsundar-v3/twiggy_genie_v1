@@ -1,0 +1,1 @@
+ALTER TABLE "GroupInvite" ALTER COLUMN "restaurantId" DROP NOT NULL;

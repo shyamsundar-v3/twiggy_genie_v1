@@ -81,7 +81,7 @@ async function api(
     body: data ? JSON.stringify(data) : undefined,
   });
   if (!r.ok) {
-    if(path.startsWith("group") && [403,404,409].includes(r.status)) throw Error((await r.json()).error);
+    if(path.startsWith("group") && [403,404,409,503].includes(r.status)) throw Error((await r.json()).error);
     if (r.status === 401 && token) {
       sessionStorage.removeItem("host-invite"); sessionStorage.removeItem("twiggy");
       token = "";

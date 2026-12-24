@@ -324,7 +324,13 @@ export async function editCart(
   const { order } = await snapshot(tx, userId, limits);
   if (replaceDishId)
     await tx.groupInvite.deleteMany({
-      where: { userId, restaurantId: { not: order.restaurantId } },
+      where: {
+        userId,
+        OR: [
+          { restaurantId: null },
+          { restaurantId: { not: order.restaurantId } },
+        ],
+      },
     });
   return order;
 }
