@@ -40,7 +40,7 @@ type Order = { id: string; status: string; total: number; etaMinutes: number };
 const defaults: Profile = {
   city: "Bengaluru",
   diet: "veg",
-  budget: 500,
+  budget: 1000,
   allergens: [],
 };
 const diets: Record<string, string> = {
@@ -74,10 +74,11 @@ async function api(
     if (r.status === 401 && token) {
       sessionStorage.removeItem("twiggy");
       token = "";
+      location.reload();
     }
     throw Error(
       r.status === 401
-        ? "Sign in again or start a guest session."
+        ? "Check your email and password and try again."
         : r.status === 409
           ? "Please wait for the current request to finish."
           : "Could not complete that request. Check your details and try again.",
@@ -94,10 +95,11 @@ function App() {
     [busy, setBusy] = useState(false),
     [input, setInput] = useState(""),
     [pending, setPending] = useState<Pending | null>(null),
-    [modal, setModal] = useState(""),
+    [panel, setModal] = useState(""),
     [error, setError] = useState(""),
     [orders, setOrders] = useState<Order[]>([]),
     [mobile, setMobile] = useState(false);
+  const modal = profile.email ? panel : panel === "Create account" ? panel : "Sign in";
   const bottom = useRef<HTMLDivElement>(null);
   const count = cart.items.reduce((s, i) => s + i.quantity, 0);
   async function refresh() {
@@ -107,6 +109,11 @@ function App() {
       json("cart"),
       json("chat"),
     ]);
+    if (!p.email) {
+      sessionStorage.removeItem("twiggy");
+      token = "";
+      return;
+    }
     setProfile(p);
     setCart(c);
     setMessages(h.chat);
@@ -144,7 +151,6 @@ function App() {
       setMessages([...base, { role: "assistant", content, tools: [...tools] }]);
     draw();
     try {
-      if (!token) await account("guest", defaults);
       const r = await api("chat", { message, approval });
       const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "",
@@ -199,7 +205,6 @@ function App() {
           ...(address ? { address } : {}),
         });
       else {
-        if (!token) await account("guest", p);
         await api(
           "profile",
           { ...p, ...(address ? { address } : {}) },
@@ -224,6 +229,7 @@ function App() {
   const auth = modal === "Sign in" || modal === "Create account";
   return (
     <>
+      {profile.email && <>
       <header>
         <div className="brand">
           <Genie />
@@ -313,13 +319,7 @@ function App() {
                 </div>
               ))
             )}
-            {!profile.email && cart?.items.length > 0 && !busy && (
-              <div className="approval">
-                <button className="primary" onClick={() => setModal("Sign in")}>Sign in to order</button>
-                <button onClick={() => setModal("Create account")}>Create account</button>
-              </div>
-            )}
-            {profile.email && pending && !busy && (
+            {pending && !busy && (
               <div className="approval">
                 <button className="primary" onClick={() => send("Yes")}>
                   {pending.second ? "Confirm again" : "Yes, place order"} ·{" "}
@@ -436,10 +436,13 @@ function App() {
           </button>
         </aside>
       </main>
+      </>}
       {modal && (
-        <div className="overlay">
+        <div className={auth ? "overlay login" : "overlay"}>
           <section role="dialog" aria-label={modal}>
-            <button
+            {auth ? (
+              <div className="brand"><Genie /> twiggy <em>genie</em></div>
+            ) : (<button
               className="close"
               onClick={() => {
                 setModal("");
@@ -447,7 +450,7 @@ function App() {
               }}
             >
               <X />
-            </button>
+            </button>)}
             <h2>{modal}</h2>
             {error && <p role="alert">{error}</p>}
             {modal === "Orders" ? (
@@ -560,20 +563,20 @@ function App() {
                 </button>
                 {!profile.email && (
                   <div className="switch">
-                    {["Sign in", "Create account", "Preferences"]
+                    {["Sign in", "Create account"]
                       .filter((x) => x !== modal)
                       .map((x) => (
                         <button
                           type="button"
                           key={x}
-                          onClick={() => setModal(x)}
+                          onClick={() => { setError(""); setModal(x); }}
                         >
                           {x}
                         </button>
                       ))}
                   </div>
                 )}
-                {token && (
+                {profile.email && (
                   <button
                     type="button"
                     onClick={async () => {
@@ -582,7 +585,7 @@ function App() {
                       location.reload();
                     }}
                   >
-                    {profile.email ? "Sign out" : "End guest session"}
+                    Sign out
                   </button>
                 )}
               </form>

@@ -44,7 +44,7 @@ export function apiTests(db: PrismaClient) {
       };
       const signed = await http
         .post("/api/auth/signup")
-        .send({ ...profile, ...credentials, address: "Office" })
+        .send({ ...profile, budget: undefined, ...credentials, address: "Office" })
         .expect(201);
       const stored = await db.user.findUniqueOrThrow({
         where: { email: credentials.email },

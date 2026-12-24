@@ -72,7 +72,7 @@ model User {
   passwordHash String?
   diet         Diet
   allergens    Allergen[]
-  budget       Int        @default(500)
+  budget       Int        @default(1000)
   city         String
   address      String
   lat          Float

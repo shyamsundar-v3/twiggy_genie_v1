@@ -16,7 +16,7 @@ const profile = z.strictObject({
   city: z.string().trim().min(1).max(80),
   diet: z.enum(Diet),
   allergens: z.array(z.enum(Allergen)).max(7),
-  budget: z.int().positive().max(2147483647).default(500),
+  budget: z.int().positive().max(2147483647).default(1000),
 });
 const address = {
   address: z.string().trim().min(1).max(300).optional(),

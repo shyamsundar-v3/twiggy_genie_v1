@@ -623,3 +623,13 @@ fieldset label {
     padding-bottom: 14px;
   }
 }
+
+.overlay.login {
+  background: radial-gradient(circle at top left, #ffead9, transparent 60%), #f5f6eb;
+}
+.login section {
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 60px #192f2912;
+}
+.login .brand { margin-bottom: 28px; }
+.login .brand em { display: inline; }
