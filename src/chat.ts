@@ -42,6 +42,8 @@ const botError = (s: string) =>
       "Spice conflict": "That cart doesn’t match your requested spice level.",
       "Cancellation unavailable":
         "This order can no longer be cancelled. Check Orders for its current status.",
+      "Search city mismatch":
+        "I can only search your current delivery city. Change it in Preferences to search elsewhere.",
       "Budget exceeded":
         "That exceeds your budget. Try a smaller quantity or a cheaper option.",
       "Allergen conflict":

@@ -522,6 +522,80 @@ export function chatTests(db: PrismaClient) {
         vi.unstubAllEnvs();
       }
     });
+    test("profile city and texture in streamed searches work for discovery and cart edits", async () => {
+      const { send, orders } = await session();
+      let round = 0;
+      const searches: { restaurants: { id: string; city: string }[] }[] = [];
+      const mock = createServer(async (req, res) => {
+        let body = "";
+        for await (const part of req) body += part;
+        for (const m of JSON.parse(body).messages) {
+          if (m.role === "tool" && m.tool_call_id === "search")
+            searches.push(JSON.parse(m.content));
+        }
+        const tool = (
+          index: number,
+          id: string,
+          name: string,
+          args: object,
+        ) => ({
+          index,
+          id,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        });
+        const search = (q: string, city = "Bengaluru") =>
+          tool(0, "search", "search_restaurants", { q, city, veg: true });
+        const delta = [
+          { tool_calls: [search("crispy masala dosa")] },
+          { content: "Masala Dosa (Regular) [D0008] ₹286" },
+          {
+            tool_calls: [
+              search("masala dosa"),
+              tool(1, "menu", "get_menu", { restaurantId: "R001" }),
+            ],
+          },
+          {
+            tool_calls: [
+              tool(0, "add", "add_to_cart", { dishId: "D0008", quantity: 1 }),
+            ],
+          },
+          { tool_calls: [search("masala dosa", "Mumbai")] },
+        ][round++];
+        res.setHeader("Content-Type", "text/event-stream");
+        res.end(
+          "data: " +
+            JSON.stringify({ choices: [{ delta }] }) +
+            "\n\ndata: [DONE]\n\n",
+        );
+      }).listen(0, "127.0.0.1");
+      await once(mock, "listening");
+      vi.stubEnv(
+        "LLM_BASE_URL",
+        "http://127.0.0.1:" + (mock.address() as AddressInfo).port,
+      );
+      vi.stubEnv("LLM_MODEL", "fixture");
+      vi.stubEnv("LLM_API_KEY", "fixture");
+      try {
+        const first = await send("Find me a crispy masala dosa");
+        expect(first.text).toContain("D0008");
+        const second = await send("add masala dosa");
+        expect(second.pending.total).toBe(286);
+        expect(searches).toHaveLength(2);
+        for (const search of searches) {
+          expect(search.restaurants).toContainEqual(
+            expect.objectContaining({ id: "R001", city: "Bengaluru" }),
+          );
+        }
+        expect((await send("Can you search in Mumbai?")).text).toContain(
+          "delivery city",
+        );
+        expect(await orders()).toBe(0);
+      } finally {
+        vi.unstubAllEnvs();
+        mock.close();
+      }
+    });
     test("Gemini signature survives streamed argument fragments and 429/503 retries", async () => {
       const { send } = await session();
       let tries = 0;

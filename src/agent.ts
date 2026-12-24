@@ -127,7 +127,7 @@ function getClient(baseURL: string, apiKey: string) {
 export async function converse(
   client: Client,
   history: Message[],
-  context: object,
+  context: { city: string },
   call: Call,
   say: (text: string) => void,
   signal?: AbortSignal,
@@ -141,6 +141,22 @@ export async function converse(
   const llm = getClient(baseURL, apiKey);
   const observed = new Map<string, string[]>();
   const readTool: Call = async (name, args) => {
+    if (name === "search_restaurants" && args) {
+      // City is fixed by the authenticated profile, never by model input.
+      const { city, ...filters } = args;
+      if (
+        city != null &&
+        (typeof city !== "string" ||
+          city.trim().toLowerCase() !== context.city.toLowerCase())
+      )
+        throw Error("Search city mismatch");
+      // Texture is not indexed. Keep the dish name and every actual filter.
+      if (typeof filters.q === "string") {
+        const core = filters.q.trim().replace(/^(?:crispy|crunchy)\s+/i, "");
+        if (core) filters.q = core;
+      }
+      args = filters;
+    }
     const result = await call(name, args);
     if (name === "get_menu" && Array.isArray(result.dishes)) {
       for (const dish of result.dishes) observed.set(dish.id, dish.allergens);
