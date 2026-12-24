@@ -15,8 +15,17 @@ export function chatTests(db: PrismaClient) {
         body: { token },
       } = await http
         .post(guest ? "/api/guest" : "/api/auth/signup")
-        .send({ city: "Bengaluru", diet: "veg", allergens: [], budget: 3000,
-          ...(guest ? {} : { email: crypto.randomUUID() + "@example.com", password: "test-password" }),
+        .send({
+          city: "Bengaluru",
+          diet: "veg",
+          allergens: [],
+          budget: 3000,
+          ...(guest
+            ? {}
+            : {
+                email: crypto.randomUUID() + "@example.com",
+                password: "test-password",
+              }),
         })
         .expect(guest ? 200 : 201);
       const { userId } = await db.token.findUniqueOrThrow({
@@ -60,10 +69,167 @@ export function chatTests(db: PrismaClient) {
       expect((await send("yes")).text).toContain("Sign in");
       const http = request(createApp(db));
       const bearer = "Bearer " + token;
-      const preview = await http.post("/api/orders/preview").set("Authorization", bearer).expect(200);
-      await http.post("/api/orders").set("Authorization", bearer)
-        .send({ confirmationId: preview.body.confirmationId }).expect(403);
+      const preview = await http
+        .post("/api/orders/preview")
+        .set("Authorization", bearer)
+        .expect(200);
+      await http
+        .post("/api/orders")
+        .set("Authorization", bearer)
+        .send({ confirmationId: preview.body.confirmationId })
+        .expect(403);
       expect(await orders()).toBe(0);
+    });
+    test("dessert search, two selections, and a revised order budget", async () => {
+      const { send, orders, userId } = await session();
+      const found = await send("Show me desserts under ₹250");
+      expect(found.tools).toEqual([
+        "view_cart",
+        "search_restaurants",
+        "get_menu",
+        "get_menu",
+      ]);
+      expect(found.text).toContain("Gulab Jamun [D0751] · ₹187");
+      expect(found.text).toContain("Fruit Custard [D0753] · ₹124");
+      expect(found.text).toContain("Listed allergens: dairy, gluten");
+      expect(found.text).not.toMatch(/maxTotal|\||\*\*/);
+      const blocked = await send("gulab jamum and fruit custard");
+      expect(blocked.text).toContain("₹311");
+      expect(blocked.text).toContain("₹249");
+      expect(blocked.key).toBeUndefined();
+      expect(await db.cartItem.count({ where: { userId } })).toBe(0);
+      const preview = await send("add both my budget is 500 now");
+      expect(preview.tools).toEqual([
+        "view_cart",
+        "add_to_cart",
+        "preview_order",
+      ]);
+      expect(preview.pending.total).toBe(311);
+      expect(preview.text).toContain("1 × Gulab Jamun");
+      expect(preview.text).toContain("1 × Fruit Custard");
+      expect(await orders()).toBe(0);
+      expect(
+        (await db.user.findUniqueOrThrow({ where: { id: userId } })).budget,
+      ).toBe(3000);
+    });
+    test("ambiguous both and mixed restaurants never leave partial carts", async () => {
+      const { send, userId } = await session();
+      expect((await send("add both")).tools).toEqual(["view_cart"]);
+      await send("add D0001");
+      await send("Show me desserts under ₹250");
+      await send("gulab jamun and fruit custard");
+      const result = await send("add both my budget is 1000 now");
+      expect(result.text).toContain("one restaurant");
+      expect(result.key).toBeUndefined();
+      expect(await db.cartItem.count({ where: { userId } })).toBe(1);
+    });
+    test("budget revisions keep existing restrictions", () => {
+      for (const phrase of [
+        "increase my budget to ₹500",
+        "my budget is 500 now",
+        "budget of 500",
+        "budget 500",
+      ]) {
+        expect(tighten({ maxTotal: 249, diet: "veg" }, phrase)).toEqual({
+          maxTotal: 500,
+          diet: "veg",
+        });
+      }
+    });
+    test("empty stream retries once, formats text and suppresses unverified allergen claims", async () => {
+      const { send } = await session();
+      let count = 0;
+      const mock = createServer((req, res) => {
+        req.resume();
+        res.setHeader("Content-Type", "text/event-stream");
+        if (++count === 2)
+          res.write(
+            "data: " +
+              JSON.stringify({
+                choices: [
+                  {
+                    delta: {
+                      content:
+                        "**maxTotal** ₹249\n| Name | Price |\n|---|---|\nNo allergens.",
+                    },
+                  },
+                ],
+              }) +
+              "\n\n",
+          );
+        res.end("data: [DONE]\n\n");
+      }).listen(0, "127.0.0.1");
+      await once(mock, "listening");
+      vi.stubEnv(
+        "LLM_BASE_URL",
+        "http://127.0.0.1:" + (mock.address() as AddressInfo).port,
+      );
+      vi.stubEnv("LLM_MODEL", "fixture");
+      vi.stubEnv("LLM_API_KEY", "fixture");
+      try {
+        const result = await send("What is my limit?");
+        expect(count).toBe(2);
+        expect(result.text).toContain("order limit ₹249");
+        expect(result.text).not.toMatch(/No allergens|maxTotal|\||\*\*/);
+        const failed = await send("What is my limit?");
+        expect(count).toBe(4);
+        expect(failed.text).toContain("complete reply");
+      } finally {
+        vi.unstubAllEnvs();
+        mock.close();
+      }
+    });
+    test("a stalled model returns a retry message and a partial selection is never previewed", async () => {
+      const { send, userId } = await session();
+      let stall = true;
+      const mock = createServer((req, res) => {
+        req.resume();
+        if (stall) return;
+        const delta = {
+          tool_calls: [
+            {
+              index: 0,
+              id: "a",
+              type: "function",
+              function: {
+                name: "add_to_cart",
+                arguments: JSON.stringify({ dishId: "D0751", quantity: 1 }),
+              },
+            },
+          ],
+        };
+        res.setHeader("Content-Type", "text/event-stream");
+        res.end(
+          "data: " +
+            JSON.stringify({ choices: [{ delta }] }) +
+            "\n\ndata: [DONE]\n\n",
+        );
+      }).listen(0, "127.0.0.1");
+      await once(mock, "listening");
+      vi.stubEnv(
+        "LLM_BASE_URL",
+        "http://127.0.0.1:" + (mock.address() as AddressInfo).port,
+      );
+      vi.stubEnv("LLM_MODEL", "fixture");
+      vi.stubEnv("LLM_API_KEY", "fixture");
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      const spy = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockImplementation((ms) => timeout(ms === 60000 ? 300 : ms));
+      try {
+        const slow = await send("What can you recommend?");
+        expect(slow.text).toContain("took too long");
+        stall = false;
+        const partial = await send("add gulab jamun and fruit custard");
+        expect(partial.text).toContain("Which two");
+        expect(partial.key).toBeUndefined();
+        expect(await db.cartItem.count({ where: { userId } })).toBe(0);
+      } finally {
+        spy.mockRestore();
+        vi.unstubAllEnvs();
+        mock.close();
+        mock.closeAllConnections();
+      }
     });
     test("disconnect during stalled model releases the lease", async () => {
       const { token } = await session();

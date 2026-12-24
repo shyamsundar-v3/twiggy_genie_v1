@@ -1,3 +1,4 @@
+import { browse, selection } from "./replies.js";
 import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -120,6 +121,7 @@ export function registerChat(api: Router, db: PrismaClient) {
     let constraints: Limits = {};
     let cart: Record<string, unknown> = {};
     let changed = false;
+    let choices: Message["choices"];
     try {
       history = (state.chat as unknown as Message[]).slice(-20);
       history.push({ role: "user", content: message });
@@ -194,7 +196,8 @@ export function registerChat(api: Router, db: PrismaClient) {
         /^(yes|confirm|place order|yes,? place (?:the )?order)[.!]?$/i.test(
           message,
         );
-      const loginPrompt = "Sign in or create an account to order. Your account has a separate cart.";
+      const loginPrompt =
+        "Sign in or create an account to order. Your account has a separate cart.";
       if ((yes || approval) && !user.email) {
         say(loginPrompt);
       } else if (yes || approval) {
@@ -249,8 +252,9 @@ export function registerChat(api: Router, db: PrismaClient) {
           items.filter(
             (item) =>
               (/^(it|that)$/i.test(increase[1]) ||
-                [item.name, item.name.replace(/\s*\([^)]*\)$/, "")].some((name) =>
-                  name.toLowerCase().endsWith(increase[1].toLowerCase()),
+                [item.name, item.name.replace(/\s*\([^)]*\)$/, "")].some(
+                  (name) =>
+                    name.toLowerCase().endsWith(increase[1].toLowerCase()),
                 )) &&
               (!increase[2] || item.price === Number(increase[2])),
           );
@@ -305,25 +309,117 @@ export function registerChat(api: Router, db: PrismaClient) {
             mode: edit[1].toLowerCase(),
           });
         else if (!review) {
-          const context = {
-            city: user.city,
-            diet: user.diet,
-            allergens: user.allergens,
-            budget: user.budget,
-            constraints,
-            cart,
-          };
-          await converse(client, history, context, call, say, signal);
+          const limit = constraints.maxTotal ?? user.budget;
+          const previous = history.at(-2)?.choices ?? [];
+          const selected = selection(message, previous);
+          const found = selected
+            ? undefined
+            : await browse(message, limit, call);
+          if (selected) {
+            if (!selected.length) {
+              choices = previous;
+              say(
+                "Which two dishes should I add? Please include their names or IDs.",
+              );
+            } else {
+              const total = selected.reduce(
+                (sum, c) => sum + c.price,
+                Number(cart.total),
+              );
+              const approximate =
+                !/\bboth\b/i.test(message) &&
+                selected.some(
+                  (c) =>
+                    !message.toLowerCase().includes(c.name.toLowerCase()) &&
+                    !message.toLowerCase().includes(c.id.toLowerCase()),
+                );
+              if (approximate && total <= limit) {
+                choices = selected;
+                say(
+                  "Did you mean " +
+                    selected.map((c) => c.name).join(" and ") +
+                    "? Say “add both” to add them.",
+                );
+              } else if (total > limit) {
+                choices = selected;
+                say(
+                  selected.map((c) => c.name).join(" and ") +
+                    " would bring your cart to ₹" +
+                    total +
+                    ", above your ₹" +
+                    limit +
+                    " order limit. " +
+                    (limit < user.budget
+                      ? "What order limit should I use?"
+                      : "Change your budget in Preferences or choose fewer items."),
+                );
+              } else {
+                const [first, ...additional] = selected.map((c) => ({
+                  dishId: c.id,
+                  quantity: 1,
+                }));
+                await call("add_to_cart", { ...first, additional });
+              }
+            }
+          } else if (found) {
+            choices = found.choices;
+            say(found.text);
+          } else if (
+            /^(?:(?:increase|change|set) )?(?:my )?budget (?:is |to |of )?(?:₹|rs\.?|inr)?\s*[\d,]+(?: now)?[.!]?$/i.test(
+              message,
+            )
+          ) {
+            choices = previous;
+            say(
+              "Your order limit is ₹" +
+                limit +
+                "." +
+                (previous.length === 2 ? " Add both dishes?" : ""),
+            );
+          } else {
+            const context = {
+              city: user.city,
+              diet: user.diet,
+              allergens: user.allergens,
+              budget: user.budget,
+              constraints,
+              cart,
+            };
+            // Reserve time for a validated cart preview and persisting the turn.
+            const deadline = AbortSignal.timeout(60000);
+            try {
+              await converse(
+                client,
+                history,
+                context,
+                call,
+                say,
+                AbortSignal.any([signal, deadline]),
+              );
+            } catch (error) {
+              if (
+                signal.aborted ||
+                changed ||
+                (!deadline.aborted &&
+                  !(error instanceof OpenAI.APIConnectionTimeoutError))
+              )
+                throw error;
+              say(
+                "The model took too long. Please try a shorter search or name a restaurant.",
+              );
+            }
+          }
         }
         if (changed || review) {
           if (!lines.parse(cart.items).length) say("Your cart is empty.");
           else {
             const p = await call("preview_order");
-            if (user.email) next = pendingSchema.parse({
-              ...p,
-              key: randomUUID(),
-              second: false,
-            });
+            if (user.email)
+              next = pendingSchema.parse({
+                ...p,
+                key: randomUUID(),
+                second: false,
+              });
             const address = z.object({ address: z.string() }).parse(p.address);
             say(
               (answer ? "\n\n" : "") +
@@ -359,7 +455,9 @@ export function registerChat(api: Router, db: PrismaClient) {
         .slice(0, 400);
       console.error("genie.failure", JSON.stringify({ status, reason }));
       const message = signal.aborted
-        ? "Chat interrupted. Check your cart and orders before retrying."
+        ? changed || approval
+          ? "The request timed out. Check your cart and orders before retrying."
+          : "That took too long. Please try a shorter search or name a restaurant."
         : status === 429
           ? "The AI provider is rate-limiting requests (429). Check your cart before trying again later."
           : status === 503
@@ -371,12 +469,16 @@ export function registerChat(api: Router, db: PrismaClient) {
               : ["Empty model response", "Model tool limit reached"].includes(
                     raw,
                   )
-                ? raw
+                ? "I couldn’t get a complete reply. Please try a shorter request."
                 : botError(raw);
       say((answer ? "\n" : "") + message);
     } finally {
       await client.close().catch(() => {});
-      history.push({ role: "assistant", content: answer });
+      history.push({
+        role: "assistant",
+        content: answer,
+        ...(choices ? { choices } : {}),
+      });
       const saved = await db.token.updateMany({
         where: { digest, lease },
         data: {

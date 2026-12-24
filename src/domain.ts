@@ -190,8 +190,11 @@ export function commerce(
       quantity: number,
       mode: "add" | "set" | "remove" = "add",
       replaceDishId?: string,
+      additional: { dishId: string; quantity: number }[] = [],
     ) {
       return atomic(async (tx) => {
+        if (additional.length && (mode !== "add" || replaceDishId))
+          throw Error("Invalid quantity");
         const where = { userId_dishId: { userId, dishId } };
         if (
           mode !== "remove" &&
@@ -220,6 +223,15 @@ export function commerce(
             quantity: mode === "set" ? quantity : { increment: quantity },
           },
         });
+        for (const line of additional) {
+          if (!Number.isSafeInteger(line.quantity) || line.quantity < 1)
+            throw Error("Invalid quantity");
+          await tx.cartItem.upsert({
+            where: { userId_dishId: { userId, dishId: line.dishId } },
+            create: { userId, ...line },
+            update: { quantity: { increment: line.quantity } },
+          });
+        }
         return (await snapshot(tx, userId, limits)).order;
       });
     },

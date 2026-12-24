@@ -71,6 +71,16 @@ export function mcpTests(db: PrismaClient) {
     }
     const add = (c: Client, quantity = 1) =>
       ok(c, "add_to_cart", { dishId: "D0001", quantity });
+    test("a diet conflict on the second addition rolls back the entire batch", async () => {
+      const c = await connect(await issue());
+      const result = await call(c, "add_to_cart", {
+        dishId: "D0751",
+        quantity: 1,
+        additional: [{ dishId: "D0752", quantity: 1 }],
+      });
+      expect(result.isError).toBe(true);
+      expect((await ok(c, "view_cart")).items).toEqual([]);
+    });
     test("missing and invalid tokens fail initialization and every HTTP method", async () => {
       for (const token of [undefined, "a".repeat(64)]) {
         await expect(connect(token)).rejects.toThrow();
@@ -105,11 +115,19 @@ export function mcpTests(db: PrismaClient) {
     });
     test("allows configured origins by exact match", async () => {
       const previous = process.env.MCP_ALLOWED_ORIGINS;
-      process.env.MCP_ALLOWED_ORIGINS = "https://app.example.test, https://second.example.test";
+      process.env.MCP_ALLOWED_ORIGINS =
+        "https://app.example.test, https://second.example.test";
       try {
         const token = await issue();
-        for (const [origin, status] of [["https://app.example.test", 405], ["https://second.example.test", 405], ["https://app.example.test.invalid", 403]] as const) {
-          const response = await fetch(url, { method: "GET", headers: { authorization: "Bearer " + token, origin } });
+        for (const [origin, status] of [
+          ["https://app.example.test", 405],
+          ["https://second.example.test", 405],
+          ["https://app.example.test.invalid", 403],
+        ] as const) {
+          const response = await fetch(url, {
+            method: "GET",
+            headers: { authorization: "Bearer " + token, origin },
+          });
           expect(response.status).toBe(status);
         }
       } finally {

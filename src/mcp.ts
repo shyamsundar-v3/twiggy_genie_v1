@@ -97,7 +97,10 @@ async function result(schema: z.ZodObject, run: () => Promise<unknown>) {
     if (typeof code === "string" && /^P\d{4}$/.test(code))
       console.error("mcp.database", { code });
     if (["P2028", "P2024", "P1001", "P1002", "P1008"].includes(String(code)))
-      return { isError: true, content: [{ type: "text" as const, text: "Database unavailable" }] };
+      return {
+        isError: true,
+        content: [{ type: "text" as const, text: "Database unavailable" }],
+      };
     const text =
       e instanceof Error &&
       (conflicts.has(e.message) || e.message === "Invalid quantity")
@@ -162,6 +165,16 @@ function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
         dishId: id,
         quantity: z.int().min(0).max(2147483647),
         mode: z.enum(["add", "set", "remove"]).optional(),
+        additional: z
+          .array(
+            z.strictObject({
+              dishId: id,
+              quantity: z.int().positive().max(2147483647),
+            }),
+          )
+          .max(19)
+          .optional()
+          .describe("Other dishes to add atomically in add mode only"),
         replaceDishId: id
           .optional()
           .describe(
@@ -170,10 +183,16 @@ function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
       }),
       outputSchema: cart,
     },
-    ({ dishId, quantity, mode, replaceDishId }) =>
+    ({ dishId, quantity, mode, replaceDishId, additional }) =>
       result(cart, async () => {
         // Reuse the validated snapshot. The cart schema strips checkout fields.
-        const updated = await service.addToCart(dishId, quantity, mode, replaceDishId);
+        const updated = await service.addToCart(
+          dishId,
+          quantity,
+          mode,
+          replaceDishId,
+          additional,
+        );
         return updated ?? view.cart();
       }),
   );
@@ -254,7 +273,10 @@ export function mcpEndpoint(db: PrismaClient): RequestHandler[] {
         ![
           "http://localhost:6274",
           "http://127.0.0.1:6274",
-          ...(process.env.MCP_ALLOWED_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean),
+          ...(process.env.MCP_ALLOWED_ORIGINS ?? "")
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean),
           ...[process.env.VERCEL_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]
             .filter(Boolean)
             .map((host) => "https://" + host),
