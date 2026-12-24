@@ -1,3 +1,4 @@
+import { registerLive } from "./live.js";
 import { randomUUID } from "node:crypto";
 import { registerChat } from "./chat.js";
 import { mcpEndpoint } from "./mcp.js";
@@ -150,6 +151,7 @@ export function createApp(db: PrismaClient, staticRoot = "public") {
     next();
   });
   registerChat(api, db);
+  registerLive(api, db);
   const user = (res: express.Response): Profile => res.locals.auth.user;
   const service = (res: express.Response) =>
     commerce(db, user(res).id, res.locals.auth.constraints);

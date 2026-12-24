@@ -42,6 +42,9 @@ beforeAll(async () => {
     await client.query(
       readFileSync("prisma/migrations/0004_default_budget/migration.sql", "utf8"),
     );
+    await client.query(
+      readFileSync("prisma/migrations/0005_group_invite/migration.sql", "utf8"),
+    );
   } finally {
     await client.end();
   }
@@ -178,3 +181,4 @@ import { mcpTests } from "./mcp.js";
 mcpTests(db);
 import { chatTests } from "./chat.js";
 chatTests(db);
+import {liveTests} from "./live.js"; liveTests(db);

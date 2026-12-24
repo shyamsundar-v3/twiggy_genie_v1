@@ -2,6 +2,7 @@ export const conflicts = new Set([
   "Additional acknowledgement required",
   "Invalid confirmation",
   "Empty cart",
+  "Dish unavailable",
   "Allergen conflict",
   "Diet conflict",
   "Mixed restaurants",

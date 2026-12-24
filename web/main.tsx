@@ -1,3 +1,4 @@
+import { Share, Watch, Join, Progress, active, type Order } from "./Live";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -42,7 +43,7 @@ type Trace = {
   failed?: boolean;
 };
 type Message = { role: string; content: string; tools?: Trace[] };
-type Order = { id: string; status: string; total: number; etaMinutes: number };
+
 const defaults: Profile = {
   city: "Bengaluru",
   diet: "veg",
@@ -67,18 +68,22 @@ async function api(
   path: string,
   data?: object,
   method = data ? "POST" : "GET",
+  options: {headers?:Record<string,string>;signal?:AbortSignal} = {},
 ) {
   const r = await fetch("/api/" + path, {
     method,
+    signal:options.signal,
     headers: {
+      ...options.headers,
       "Content-Type": "application/json",
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
     body: data ? JSON.stringify(data) : undefined,
   });
   if (!r.ok) {
+    if(path.startsWith("group") && [403,404,409].includes(r.status)) throw Error((await r.json()).error);
     if (r.status === 401 && token) {
-      sessionStorage.removeItem("twiggy");
+      sessionStorage.removeItem("host-invite"); sessionStorage.removeItem("twiggy");
       token = "";
       location.reload();
     }
@@ -104,9 +109,21 @@ function App() {
     [pending, setPending] = useState<Pending | null>(null),
     [panel, setModal] = useState(""),
     [error, setError] = useState(""),
+    [invite,setInvite]=useState(location.hash.match(/^#group=([a-f0-9]{64})$/)?.[1]??""),
     [orders, setOrders] = useState<Order[]>([]),
     [mobile, setMobile] = useState(false);
   const modal = profile.email ? panel : panel === "Create account" ? panel : "Sign in";
+  function changeOrder(order:Order){
+    setOrders(list=>list.map(old=>old.id===order.id && active(old)?order:old));
+  }
+  useEffect(()=>{
+    if(profile.email)json("orders").then(setOrders).catch(e=>setError(e.message));
+  },[profile.email]);
+  useEffect(()=>{
+    const changed=()=>setInvite(location.hash.match(/^#group=([a-f0-9]{64})$/)?.[1]??"");
+    window.addEventListener("hashchange",changed);
+    return ()=>window.removeEventListener("hashchange",changed);
+  },[]);
   const bottom = useRef<HTMLDivElement>(null);
   const count = cart.items.reduce((s, i) => s + i.quantity, 0);
   async function refresh() {
@@ -117,7 +134,7 @@ function App() {
       json("chat"),
     ]);
     if (!p.email) {
-      sessionStorage.removeItem("twiggy");
+      sessionStorage.removeItem("host-invite"); sessionStorage.removeItem("twiggy");
       token = "";
       return;
     }
@@ -170,6 +187,10 @@ function App() {
         buffer = rows.pop()!;
         for (const row of rows) {
           const { event, data } = JSON.parse(row);
+          if(event==="order"){
+            const order={id:data.orderId,status:data.status,total:data.total,placedAt:data.placedAt,etaMinutes:data.etaMinutes};
+            setOrders(old=>[order,...old.filter(o=>o.id!==order.id)]);
+          }
           if (event === "cart") setCart(data);
           if (event === "text") content += data;
           if (event === "tool") tools.push(data);
@@ -258,6 +279,8 @@ function App() {
   return (
     <>
       {profile.email && <>
+      {orders.filter(active).map(o=><Watch key={o.id} id={o.id} api={api} onChange={changeOrder}/>)}
+      {invite&&<Join key={invite} api={api} invite={invite} leave={()=>{history.replaceState(null,"",location.pathname);setInvite("")}}/>}
       <header>
         <div className="brand">
           <Genie />
@@ -290,6 +313,7 @@ function App() {
       </header>
       <main>
         <section className="chat">
+          {orders[0]&&<button className="liveStrip" onClick={showOrders} aria-label="View delivery progress"><Progress order={orders.find(active)??orders[0]}/></button>}
           <div className="feed">
             {!messages.length ? (
               <article>
@@ -404,6 +428,7 @@ function App() {
               <X />
             </button>
           </div>
+          <Share api={api} cart={cart} busy={busy} update={c=>{setCart(c);setPending(null)}}/>
           {!count ? (
             <div className="empty">
               <div>
@@ -480,6 +505,7 @@ function App() {
               <X />
             </button>)}
             <h2>{modal}</h2>
+            {invite&&auth&&<p className="inviteNotice">Sign in or create an account to join the group order.</p>}
             {error && <p role="alert">{error}</p>}
             {modal === "Orders" ? (
               orders.length ? (
@@ -488,6 +514,7 @@ function App() {
                     <b>
                       {o.status.replaceAll("_", " ")} · {rupees(o.total)}
                     </b>
+                    <Progress order={o}/>
                     <p>{o.id}</p>
                     {["PLACED", "ACCEPTED"].includes(o.status) && (
                       <button
@@ -629,7 +656,7 @@ function App() {
                     type="button"
                     onClick={async () => {
                       await api("auth/logout", {});
-                      sessionStorage.removeItem("twiggy");
+                      sessionStorage.removeItem("host-invite"); sessionStorage.removeItem("twiggy");
                       location.reload();
                     }}
                   >

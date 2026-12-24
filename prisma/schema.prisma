@@ -83,18 +83,30 @@ model User {
 }
 
 model Token {
-  chat        Json      @default("[]")
+  invite      GroupInvite?
+  chat        Json         @default("[]")
   pending     Json?
-  constraints Json      @default("{}")
+  constraints Json         @default("{}")
   lease       String?
   leaseUntil  DateTime?
-  digest      String    @id
+  digest      String       @id
   userId      String
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt   DateTime
 }
 
+model GroupInvite {
+  userId        String   @id
+  cart          Cart     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  sessionDigest String   @unique
+  session       Token    @relation(fields: [sessionDigest], references: [digest], onDelete: Cascade)
+  digest        String   @unique
+  restaurantId  String
+  expiresAt     DateTime
+}
+
 model Cart {
+  invite        GroupInvite?
   userId        String         @id
   user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   version       Int            @default(0)

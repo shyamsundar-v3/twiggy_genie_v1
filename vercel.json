@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "express",
   "functions": {
-    "src/server.ts": { "includeFiles": "public/**" }
+    "src/server.ts": { "includeFiles": "public/**", "maxDuration": 120 }
   },
   "buildCommand": "npm run build"
 }

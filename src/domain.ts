@@ -207,48 +207,18 @@ export function commerce(
       replaceDishId?: string,
       additional: { dishId: string; quantity: number }[] = [],
     ) {
-      return atomic(async (tx) => {
-        if (additional.length && (mode !== "add" || replaceDishId))
-          throw Error("Invalid quantity");
-        const where = { userId_dishId: { userId, dishId } };
-        if (
-          mode !== "remove" &&
-          (!Number.isSafeInteger(quantity) || quantity < 1)
-        )
-          throw Error("Invalid quantity");
-        await tx.cart.upsert({
-          where: { userId },
-          create: { userId },
-          update: { version: { increment: 1 } },
-        });
-        if (replaceDishId) {
-          if (mode === "remove") throw Error("Invalid quantity");
-          await tx.cartItem.delete({
-            where: { userId_dishId: { userId, dishId: replaceDishId } },
-          });
-        }
-        if (mode === "remove") {
-          await tx.cartItem.delete({ where });
-          return;
-        }
-        await tx.cartItem.upsert({
-          where,
-          create: { userId, dishId, quantity },
-          update: {
-            quantity: mode === "set" ? quantity : { increment: quantity },
-          },
-        });
-        for (const line of additional) {
-          if (!Number.isSafeInteger(line.quantity) || line.quantity < 1)
-            throw Error("Invalid quantity");
-          await tx.cartItem.upsert({
-            where: { userId_dishId: { userId, dishId: line.dishId } },
-            create: { userId, ...line },
-            update: { quantity: { increment: line.quantity } },
-          });
-        }
-        return (await snapshot(tx, userId, limits)).order;
-      });
+      return atomic((tx) =>
+        editCart(
+          tx,
+          userId,
+          limits,
+          dishId,
+          quantity,
+          mode,
+          replaceDishId,
+          additional,
+        ),
+      );
     },
     preview() {
       return atomic(async (tx) => {
@@ -291,6 +261,7 @@ export function commerce(
         });
         if (result.count !== 1) throw Error("Invalid confirmation");
         const placed = await tx.order.create({ data: { userId, ...order } });
+        await tx.groupInvite.deleteMany({ where: { userId } });
         await tx.cartItem.deleteMany({ where: { userId } });
         await tx.cart.update({
           where: { userId },
@@ -300,4 +271,60 @@ export function commerce(
       });
     },
   };
+}
+
+export async function editCart(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  limits: Limits,
+  dishId: string,
+  quantity: number,
+  mode: "add" | "set" | "remove" = "add",
+  replaceDishId?: string,
+  additional: { dishId: string; quantity: number }[] = [],
+) {
+  if (additional.length && (mode !== "add" || replaceDishId))
+    throw Error("Invalid quantity");
+  const where = { userId_dishId: { userId, dishId } };
+  if (mode !== "remove" && (!Number.isSafeInteger(quantity) || quantity < 1))
+    throw Error("Invalid quantity");
+  await tx.cart.upsert({
+    where: { userId },
+    create: { userId },
+    update: { version: { increment: 1 } },
+  });
+  if (replaceDishId) {
+    if (mode === "remove") throw Error("Invalid quantity");
+    await tx.cartItem.delete({
+      where: { userId_dishId: { userId, dishId: replaceDishId } },
+    });
+  }
+  if (mode === "remove") {
+    await tx.cartItem.delete({ where });
+    if (!(await tx.cartItem.count({ where: { userId } })))
+      await tx.groupInvite.deleteMany({ where: { userId } });
+    return;
+  }
+  await tx.cartItem.upsert({
+    where,
+    create: { userId, dishId, quantity },
+    update: {
+      quantity: mode === "set" ? quantity : { increment: quantity },
+    },
+  });
+  for (const line of additional) {
+    if (!Number.isSafeInteger(line.quantity) || line.quantity < 1)
+      throw Error("Invalid quantity");
+    await tx.cartItem.upsert({
+      where: { userId_dishId: { userId, dishId: line.dishId } },
+      create: { userId, ...line },
+      update: { quantity: { increment: line.quantity } },
+    });
+  }
+  const { order } = await snapshot(tx, userId, limits);
+  if (replaceDishId)
+    await tx.groupInvite.deleteMany({
+      where: { userId, restaurantId: { not: order.restaurantId } },
+    });
+  return order;
 }

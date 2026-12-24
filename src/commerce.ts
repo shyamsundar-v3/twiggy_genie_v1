@@ -76,7 +76,7 @@ function dishCondition(
 export function tracked(order: Order) {
   return { ...order, status: status(order) };
 }
-export function reads(db: PrismaClient, user: Profile, limits: Limits = {}) {
+export function catalogue(db: Prisma.TransactionClient, user: Profile, limits: Limits = {}) {
   const userId = user.id;
   return {
     async search(filters: Filters) {
@@ -179,6 +179,12 @@ export function reads(db: PrismaClient, user: Profile, limits: Limits = {}) {
         total: items.reduce((sum, i) => sum + i.price * i.quantity, 0),
       };
     },
+  };
+}
+export function reads(db: PrismaClient,user:Profile,limits:Limits={}) {
+  const userId=user.id;
+  return {
+    ...catalogue(db,user,limits),
     async track(id: string) {
       return tracked(
         await db.order.findUniqueOrThrow({

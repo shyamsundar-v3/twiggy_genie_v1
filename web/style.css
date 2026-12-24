@@ -633,3 +633,58 @@ fieldset label {
 }
 .login .brand { margin-bottom: 28px; }
 .login .brand em { display: inline; }
+
+.liveStrip {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 14px 18px;
+  background: #edf3e7;
+  border-radius: 18px;
+  margin-bottom: 14px;
+}
+.progress > div, .progress span, .dish, .sharing {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+}
+.progress span {font-size:13px}
+.progress ol {
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  list-style:none;
+  gap:4px;
+  margin:12px 0 0;
+  padding:0;
+}
+.progress li {
+  border-top:5px solid #d4dcd3;
+  padding-top:6px;
+  font-size:12px;
+  font-weight:500;
+  color:#57645d;
+  text-align:center;
+}
+.progress .reached {border-color:#347249;color:#214f31}
+.progress [aria-current] {border-color:var(--orange);font-weight:700}
+.order .progress {margin:10px 0}
+.order > button {color:#a93916;padding:10px 0}
+.sharing {
+  flex-wrap:wrap;
+  padding:12px 0;
+  font-size:13px;
+  color:#24593d;
+}
+.sharing button {padding:6px 0}
+.sharing input {min-width:0;width:100%;padding:7px;border:1px solid var(--line);border-radius:8px}
+.sharing small,.join small {font-size:12px;line-height:1.5;display:block}
+.dish {border-top:1px solid var(--line);padding:12px 0;font-size:14px}
+.dish button {color:#285d3c;background:#edf3e7;padding:9px;border-radius:10px}
+.join p,.inviteNotice {margin-bottom:10px;font-size:14px}
+.join [role=status] {position:sticky;top:0;padding:12px;background:#edf3e7;border-radius:10px}
+@media(max-width:480px){
+  .progress li {font-size:10px;overflow-wrap:anywhere}
+  .liveStrip {padding:10px;margin-bottom:8px}
+  .overlay .join {padding:18px}
+}
