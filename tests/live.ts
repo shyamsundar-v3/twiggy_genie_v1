@@ -26,6 +26,55 @@ export function liveTests(db: PrismaClient) {
       .expect(201);
     return "Bearer " + token;
   }
+  test("friend can ask Genie for suggestions and add a choice only to the shared cart", async () => {
+    const host = await account(),
+      friend = await account();
+    await http
+      .post("/api/cart")
+      .set("Authorization", host)
+      .send({ dishId: "D0008", quantity: 1 })
+      .expect(200);
+    const {
+      body: { key },
+    } = await http
+      .post("/api/group")
+      .set("Authorization", host)
+      .send({})
+      .expect(201);
+    const chat = async (message: string) => {
+      const res = await http
+        .post("/api/chat")
+        .set("Authorization", friend)
+        .set("X-Group-Key", key)
+        .send({ message })
+        .buffer(true)
+        .parse((res, cb) => {
+          let data = "";
+          res.on("data", (chunk) => (data += chunk));
+          res.on("end", () => cb(null, { data }));
+        })
+        .expect(200);
+      return res.body.data as string;
+    };
+    const found = await chat("Show me masala dosa");
+    expect(found).toContain("Chaat Hub 1");
+    expect(await chat("add the first one")).toContain(
+      "Added to the group cart",
+    );
+    expect(
+      (await http.get("/api/cart").set("Authorization", host)).body.total,
+    ).toBeGreaterThan(286);
+    expect(
+      (await http.get("/api/cart").set("Authorization", friend)).body.total,
+    ).toBe(0);
+    expect(
+      (await http.get("/api/chat").set("Authorization", friend)).body.chat,
+    ).toEqual([]);
+    expect(await chat("yes")).toContain("Only the host");
+    expect(await chat("add D0751")).toContain("group restaurant");
+    await http.delete("/api/group").set("Authorization", host).expect(204);
+    expect(await chat("add D0008")).toContain("closed or expired");
+  });
   test("an empty group lets the first dish choose the restaurant", async () => {
     const host = await account(),
       friend = await account();

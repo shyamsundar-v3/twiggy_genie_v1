@@ -1,3 +1,4 @@
+import { digest as hashInvite } from "./auth.js";
 import { browse, selection } from "./replies.js";
 import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
@@ -64,6 +65,9 @@ const botError = (s: string) =>
         "A conflicting update happened. Check your cart and try again.",
       "Database unavailable":
         "The database took too long. Check your cart and orders before retrying.",
+      "Group unavailable": "This group link is closed or expired.",
+      "Dish unavailable":
+        "Choose an available dish from the group restaurant. Only the host can change existing items.",
       "Model unavailable": "The chat model is missing its configuration.",
     }) as Record<string, string>
   )[s] ??
@@ -74,13 +78,19 @@ export function registerChat(api: Router, db: PrismaClient) {
       where: { digest: res.locals.auth.digest },
     });
     res.json({
-      chat,
+      chat: (chat as unknown as Message[]).filter((m) => !m.group),
       pending: publicPending(pendingSchema.nullable().parse(pending)),
       constraints,
     });
   });
   api.post("/chat", async (req, res) => {
     const { message, approval } = input.parse(req.body);
+    const key = z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional()
+      .parse(req.get("X-Group-Key"));
+    const group = key ? hashInvite(key) : undefined;
     const digest: string = res.locals.auth.digest;
     const user: Profile = res.locals.auth.user;
     const lease = randomUUID();
@@ -131,7 +141,9 @@ export function registerChat(api: Router, db: PrismaClient) {
     let choices: Message["choices"];
     let placedOrderId: string | undefined;
     try {
-      history = (state.chat as unknown as Message[]).slice(-20);
+      history = (state.chat as unknown as Message[])
+        .filter((m) => m.group === group)
+        .slice(-20);
       history.push({ role: "user", content: message });
       const pending = pendingSchema.nullable().parse(state.pending);
       const prevConstraints = (state.constraints as Limits) ?? {};
@@ -159,7 +171,10 @@ export function registerChat(api: Router, db: PrismaClient) {
       await client.connect(
         new StreamableHTTPClientTransport(new URL("/mcp", base), {
           requestInit: {
-            headers: { authorization: req.get("authorization")! },
+            headers: {
+              authorization: req.get("authorization")!,
+              ...(key ? { "X-Group-Key": key } : {}),
+            },
             redirect: "error",
           },
         }),
@@ -208,7 +223,19 @@ export function registerChat(api: Router, db: PrismaClient) {
       const cancel = message.match(
         /^(?:please )?cancel(?: (?:my|the|that|this|last|my last))?(?: order)?(?: id)?(?:[ :#]+([a-f0-9-]{36}))?[.!]?$/i,
       );
-      if (cancel && !approval) {
+      if (
+        group &&
+        (cancel ||
+          yes ||
+          approval ||
+          /^(?:place|confirm|cancel|checkout|check out|remove|set|swap)\b/i.test(
+            message,
+          ))
+      ) {
+        say(
+          "Only the host can edit existing items, check out or cancel the order.",
+        );
+      } else if (cancel && !approval) {
         const id = cancel[1] ?? history.at(-2)?.placedOrderId;
         if (!user.email) say("Sign in to cancel an order.");
         else if (!id || !z.uuid().safeParse(id).success)
@@ -345,7 +372,15 @@ export function registerChat(api: Router, db: PrismaClient) {
         else if (!review) {
           const limit = constraints.maxTotal ?? user.budget;
           const previous = history.at(-2)?.choices ?? [];
-          const selected = selection(message, previous);
+          const ordinal = message.match(
+            /^(?:add |order )?(?:the )?(first|second|third)(?: one)?[.!]?$/i,
+          );
+          const pick =
+            ordinal &&
+            previous[
+              ["first", "second", "third"].indexOf(ordinal[1].toLowerCase())
+            ];
+          const selected = pick ? [pick] : selection(message, previous);
           const found = selected
             ? undefined
             : await browse(message, limit, call);
@@ -361,6 +396,7 @@ export function registerChat(api: Router, db: PrismaClient) {
                 Number(cart.total),
               );
               const approximate =
+                !pick &&
                 !/\bboth\b/i.test(message) &&
                 selected.some(
                   (c) =>
@@ -410,7 +446,8 @@ export function registerChat(api: Router, db: PrismaClient) {
             );
           } else {
             const context = {
-              city: user.city,
+              city: group ? "host delivery city" : user.city,
+              group: !!group,
               diet: user.diet,
               allergens: user.allergens,
               budget: limit,
@@ -442,7 +479,21 @@ export function registerChat(api: Router, db: PrismaClient) {
             }
           }
         }
-        if (changed || review) {
+        if (group && (changed || review)) {
+          const summary = lines
+            .parse(cart.items)
+            .map((i) => i.quantity + " × " + i.name)
+            .join(", ");
+          say(
+            (changed ? "Added to the group cart. " : "") +
+              (summary
+                ? summary +
+                  " · ₹" +
+                  cart.total +
+                  " total. Your host will review and place the order."
+                : "The shared cart is empty."),
+          );
+        } else if (changed || review) {
           if (!lines.parse(cart.items).length) say("Your cart is empty.");
           else {
             const p = await call("preview_order");
@@ -515,11 +566,18 @@ export function registerChat(api: Router, db: PrismaClient) {
       const saved = await db.token.updateMany({
         where: { digest, lease },
         data: {
-          chat: history,
+          chat: [
+            ...(state.chat as unknown as Message[])
+              .filter((m) => (group ? !m.group : !!m.group))
+              .slice(-22),
+            ...history.map((m) => ({ ...m, group })),
+          ],
           lease: null,
           leaseUntil: null,
           constraints,
-          pending: next ?? Prisma.DbNull,
+          pending: group
+            ? ((state.pending as Prisma.InputJsonValue) ?? Prisma.DbNull)
+            : (next ?? Prisma.DbNull),
         },
       });
       if (saved.count)

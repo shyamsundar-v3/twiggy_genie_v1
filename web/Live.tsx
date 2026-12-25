@@ -303,6 +303,53 @@ export function Join({
   const [data, set] = useState<Shared>(),
     [notice, say] = useState(""),
     [busy, save] = useState(false);
+  const [turns, setTurns] = useState<{ question: string; answer: string }[]>(
+    [],
+  );
+  const [prompt, setPrompt] = useState("");
+  async function ask() {
+    const question = prompt.trim();
+    if (!question || busy) return;
+    save(true);
+    say("");
+    setPrompt("");
+    const base = turns.slice(-10);
+    let answer = "";
+    const draw = () => setTurns([...base, { question, answer }]);
+    draw();
+    try {
+      const response = await api("chat", { message: question }, "POST", {
+        headers: { "X-Group-Key": invite },
+      });
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      let buffer = "",
+        done = false;
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        const rows = (buffer + chunk.value).split("\n");
+        buffer = rows.pop()!;
+        for (const row of rows) {
+          const event = JSON.parse(row);
+          if (event.event === "text") {
+            answer += event.data;
+            draw();
+          }
+          if (event.event === "done") done = true;
+        }
+      }
+      if (!done)
+        throw Error("Connection lost. Check the shared cart before retrying.");
+      set(await group(api, invite, undefined, false, selected));
+    } catch (e) {
+      answer += " " + (e as Error).message;
+      draw();
+    } finally {
+      save(false);
+    }
+  }
   const [selected, select] = useState("");
   const [closed, close] = useState(false);
   useEffect(() => {
@@ -378,54 +425,92 @@ export function Join({
             </small>
             {!data.owner && (
               <>
-                {!!data.restaurants.length && (
-                  <label className="groupSelect">
-                    Choose a restaurant
-                    <select
-                      value={data.restaurantId ?? ""}
-                      disabled={busy}
-                      onChange={(e) => {
-                        select(e.target.value);
-                        set(undefined);
-                        say("");
-                      }}
-                    >
-                      {data.restaurants.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name} · {r.cuisine}
-                        </option>
-                      ))}
-                    </select>
-                    <small>
-                      The first dish sets the restaurant for everyone.
-                    </small>
-                  </label>
-                )}
-                <h3>Add your dishes</h3>
-                {!data.dishes.length && (
-                  <p>No dishes match your preferences.</p>
-                )}
-                {data.dishes.map((d) => (
-                  <div className="dish" key={d.id}>
-                    <div>
-                      <b>
-                        {d.name} · ₹{d.price}
-                      </b>
-                      <small>
-                        {d.veg_type} · Spice {d.spice_level}/5 · Allergens
-                        listed: {d.allergens.join(", ") || "none"}
-                      </small>
-                    </div>
-                    <button
-                      aria-label={"Add " + d.name}
-                      disabled={busy}
-                      onClick={() => add(d)}
-                    >
-                      <Plus size={16} />
-                      Add
-                    </button>
+                <div className="groupChat">
+                  <b>Ask Genie</b>
+                  <p>
+                    I can find dishes and add them to this group order. What
+                    would you like?
+                  </p>
+                  <div
+                    role="log"
+                    ref={(el) => {
+                      if (el) el.scrollTop = el.scrollHeight;
+                    }}
+                  >
+                    {turns.map((t, i) => (
+                      <div key={i}>
+                        <b>{t.question}</b>
+                        <p>{t.answer || "Checking the menu…"}</p>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void ask();
+                    }}
+                  >
+                    <input
+                      aria-label="Ask Genie about the group order"
+                      placeholder="Find me a masala dosa"
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      maxLength={1500}
+                    />
+                    <button disabled={busy || !prompt.trim()}>Send</button>
+                  </form>
+                </div>
+                <details>
+                  <summary>Browse the menu manually</summary>
+                  {!!data.restaurants.length && (
+                    <label className="groupSelect">
+                      Choose a restaurant
+                      <select
+                        value={data.restaurantId ?? ""}
+                        disabled={busy}
+                        onChange={(e) => {
+                          select(e.target.value);
+                          set(undefined);
+                          say("");
+                        }}
+                      >
+                        {data.restaurants.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name} · {r.cuisine}
+                          </option>
+                        ))}
+                      </select>
+                      <small>
+                        The first dish sets the restaurant for everyone.
+                      </small>
+                    </label>
+                  )}
+                  <h3>Add your dishes</h3>
+                  {!data.dishes.length && (
+                    <p>No dishes match your preferences.</p>
+                  )}
+                  {data.dishes.map((d) => (
+                    <div className="dish" key={d.id}>
+                      <div>
+                        <b>
+                          {d.name} · ₹{d.price}
+                        </b>
+                        <small>
+                          {d.veg_type} · Spice {d.spice_level}/5 · Allergens
+                          listed: {d.allergens.join(", ") || "none"}
+                        </small>
+                      </div>
+                      <button
+                        aria-label={"Add " + d.name}
+                        disabled={busy}
+                        onClick={() => add(d)}
+                      >
+                        <Plus size={16} />
+                        Add
+                      </button>
+                    </div>
+                  ))}
+                </details>
               </>
             )}
           </>

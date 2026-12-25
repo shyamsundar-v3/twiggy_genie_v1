@@ -1,3 +1,4 @@
+import { groupAccess } from "./live.js";
 import express, { type RequestHandler } from "express";
 import { Allergen, Food, type PrismaClient } from "@prisma/client";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -113,10 +114,17 @@ async function result(schema: z.ZodObject, run: () => Promise<unknown>) {
     return { isError: true, content: [{ type: "text" as const, text }] };
   }
 }
-function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
+function buildServer(
+  db: PrismaClient,
+  user: Profile,
+  limits: Limits,
+  key?: string,
+) {
   const server = new McpServer({ name: "twiggy-genie", version: "0.1.0" });
   const view = reads(db, user, limits),
     service = commerce(db, user.id, limits);
+  const group = <T>(run: Parameters<typeof groupAccess<T>>[4]) =>
+    groupAccess(db, key!, user, limits, run);
   const search = z.object({
     restaurants: z.array(
       restaurant.extend({ minPrice: z.int(), etaMinutes: z.int() }),
@@ -140,7 +148,17 @@ function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
       outputSchema: search,
     },
     (args) =>
-      result(search, async () => ({ restaurants: await view.search(args) })),
+      result(search, async () => ({
+        restaurants: key
+          ? await group(async ({ view, cart }) =>
+              (await view.search(args)).filter(
+                (r) =>
+                  r.is_open &&
+                  (!cart.restaurantId || r.id === cart.restaurantId),
+              ),
+            )
+          : await view.search(args),
+      })),
   );
   const menu = restaurant.extend({ dishes: z.array(dish) });
   server.registerTool(
@@ -153,7 +171,13 @@ function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
     },
     ({ restaurantId }) =>
       result(menu, async () => {
-        const data = await view.menu(restaurantId);
+        const data = key
+          ? await group(async ({ view, cart }) =>
+              cart.restaurantId && cart.restaurantId !== restaurantId
+                ? undefined
+                : view.menu(restaurantId),
+            )
+          : await view.menu(restaurantId);
         if (!data) throw Error("Restaurant unavailable");
         return data;
       }),
@@ -187,6 +211,13 @@ function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
     },
     ({ dishId, quantity, mode, replaceDishId, additional }) =>
       result(cart, async () => {
+        if (key) {
+          if (replaceDishId || (mode && mode !== "add"))
+            throw Error("Dish unavailable");
+          return group(({ add }) =>
+            add([{ dishId, quantity }, ...(additional ?? [])]),
+          );
+        }
         // Reuse the validated snapshot. The cart schema strips checkout fields.
         const updated = await service.addToCart(
           dishId,
@@ -205,8 +236,9 @@ function buildServer(db: PrismaClient, user: Profile, limits: Limits) {
       inputSchema: empty,
       outputSchema: cart,
     },
-    () => result(cart, view.cart),
+    () => result(cart, key ? () => group(async ({ cart }) => cart) : view.cart),
   );
+  if (key) return server;
   server.registerTool(
     "preview_order",
     {
@@ -298,7 +330,12 @@ export function mcpEndpoint(db: PrismaClient): RequestHandler[] {
     express.json({ limit: "64kb" }),
     async (req, res) => {
       // Stateless HTTP: a new server and transport for each authenticated request.
-      const server = buildServer(db, res.locals.user, res.locals.limits);
+      const server = buildServer(
+        db,
+        res.locals.user,
+        res.locals.limits,
+        req.get("X-Group-Key"),
+      );
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
       });
