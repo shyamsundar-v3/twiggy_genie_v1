@@ -144,7 +144,18 @@ export async function converse(
   const readTool: Call = async (name, args) => {
     if (name === "search_restaurants" && args) {
       // City is fixed by the authenticated profile, never by model input.
-      const { city, ...filters } = args;
+      const { city, vegetarian, ...filters } = args;
+      // Models sometimes spell out the MCP "veg" filter. Keep the stricter
+      // value if both keys appear, and leave invalid types for validation.
+      if (vegetarian !== undefined) {
+        const value =
+          vegetarian === "true"
+            ? true
+            : vegetarian === "false"
+              ? false
+              : vegetarian;
+        if (filters.veg !== true) filters.veg = value;
+      }
       if (
         city != null &&
         (typeof city !== "string" ||

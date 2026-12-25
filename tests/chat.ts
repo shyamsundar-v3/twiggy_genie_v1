@@ -56,7 +56,10 @@ export function chatTests(db: PrismaClient) {
           .filter((e) => e.event === "tool")
           .map((e) => e.data.name);
         const pending = events.at(-1).data.pending;
-        return { tools, text, pending, key: pending?.key };
+        const searchArgs = events.find(
+          (e) => e.event === "tool" && e.data.name === "search_restaurants",
+        )?.data.args;
+        return { tools, text, pending, key: pending?.key, searchArgs };
       }
       return { send, orders, userId, token };
     }
@@ -545,7 +548,11 @@ export function chatTests(db: PrismaClient) {
           function: { name, arguments: JSON.stringify(args) },
         });
         const search = (q: string, city = "Bengaluru") =>
-          tool(0, "search", "search_restaurants", { q, city, veg: true });
+          tool(0, "search", "search_restaurants", {
+            q,
+            city,
+            vegetarian: true,
+          });
         const delta = [
           { tool_calls: [search("crispy masala dosa")] },
           { content: "Masala Dosa (Regular) [D0008] ₹286" },
@@ -578,8 +585,10 @@ export function chatTests(db: PrismaClient) {
       vi.stubEnv("LLM_API_KEY", "fixture");
       try {
         const first = await send("Find me a crispy masala dosa");
+        expect(first.searchArgs).toEqual({ q: "masala dosa", veg: true });
         expect(first.text).toContain("D0008");
         const second = await send("add masala dosa");
+        expect(second.searchArgs).toEqual({ q: "masala dosa", veg: true });
         expect(second.pending.total).toBe(286);
         expect(searches).toHaveLength(2);
         for (const search of searches) {
