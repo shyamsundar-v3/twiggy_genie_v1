@@ -127,7 +127,11 @@ function buildServer(
     groupAccess(db, key!, user, limits, run);
   const search = z.object({
     restaurants: z.array(
-      restaurant.extend({ minPrice: z.int(), etaMinutes: z.int() }),
+      restaurant.extend({
+        minPrice: z.int(),
+        etaMinutes: z.int(),
+        dishes: z.array(dish).optional(),
+      }),
     ),
   });
   server.registerTool(
@@ -136,6 +140,7 @@ function buildServer(
       description:
         "City comes from the profile. Omit city. Search by dish or restaurant name (q, omit texture words), cuisine, veg, restaurant rating, rupees, inclusive minSpice/maxSpice (0–5) and ETA in minutes. Check is_open before ordering.",
       inputSchema: z.strictObject({
+        includeDishes: z.boolean().optional(),
         q: z.string().max(100).optional(),
         cuisine: z.string().max(80).optional(),
         veg: z.boolean().optional(),

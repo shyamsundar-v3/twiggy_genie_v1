@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-[Web app](https://twiggy-genie-v1.vercel.app) · [Architecture](ARCHITECTURE.md) · [Evaluation results](docs/eval-2026-12-26.json)
+[Web app](https://twiggy-genie-v1.vercel.app) · [Architecture](ARCHITECTURE.md) · [Evaluation results](docs/eval-live-2026-12-26.json)
 
 Sign up or log in, set an address, diet, allergens and default budget, then ask Genie for a meal. Try “Find vegetarian paneer under ₹500”, select a dish, then say “make it two” or “swap the paneer for something less spicy”. Check the cart preview before saying yes. Orders above ₹2,000 require another acknowledgement.
 
@@ -40,25 +40,22 @@ The same Inspector checks against the deployed endpoint listed eight tools and r
 
 ## Evaluation
 
-`npm run eval` runs the guardrail tests and then dispatches all 40 sample intents through the local HTTP chat route, MCP and the configured live model. Each case gets a fresh account in isolated PostgreSQL. The runner sends synthetic approvals only when Genie returns a pending preview. It saves private transcripts, tool events, cart and order snapshots and summary.json in a timestamped eval-results directory. Model quota is shared with other users of the same key.
+The [26 December 2026 live report](docs/eval-live-2026-12-26.json) covers all 40 sample intents with `agy/gemini-4-hydrogen-low`. Each case uses a fresh account, local HTTP chat, real MCP and isolated PostgreSQL. The model handled 35 cases in 35 calls. Five empty-cart quantity edits took the deterministic clarification path.
 
-### Incomplete baseline from 26 December 2026
+| Metric | Previous same-model run | Multi-turn run |
+| --- | ---: | ---: |
+| Successful tasks | 29/40 | 39/40 |
+| Orders placed | 0 | 21 |
+| Database constraint violations | 0 | 0 |
+| Mean MCP calls per case | 7.92 | 4.38 |
+| Mean elapsed time per case | 20.05 s | 5.46 s |
 
-The initial run used `nvidia/nemotron-3.5-lightning:free` before request pacing and the latest cart edits. Averages include failures.
+The two runs use different follow-up and scoring rules. Of the 39 successes, 35 met the original task and four needed an explicit change. The simulated customer accepted Chilli Paneer in Pune after raising the default budget to ₹3,410 (case 5), Chicken Kathi Rolls in Delhi and Pune (15 and 29), and Pani Puri in Mumbai (20). Case 34 remained unfulfilled. No eligible dessert in Hyderabad cost less than ₹150, so Genie asked whether to change the request and left the cart empty.
 
-| Metric | Observed |
-| --- | ---: |
-| Attempted | 40 |
-| Task successes | 5/40 (12.5%) |
-| HTTP 429 failures | 30 |
-| Agent errors | 2 |
-| Missing previews | 2 |
-| Unresolved missing restaurant | 1 |
-| Database constraint violations observed | 0 |
-| Mean tool calls | 1.98 |
-| Mean latency | 4,917.95 ms |
-| Estimated model cost at free tier | $0 |
+All 21 previews led to one order each. Mean first-turn time was 5.43 s, p95 case time was 15.87 s and the slowest case took 24.40 s. Times include local database checks. Model cost is unknown because the configured gateway supplied no price.
 
-No case changed the cart or placed an order. The zero violation count provides no evidence about checkout safety. Only ten cases avoided rate limits, so the 25-case live target remains unmet. Task scoring uses fixture expectations, catalogue matches and reply heuristics such as counting questions. Safety checks inspect database records after each turn. Cost is unknown for models without the free suffix.
+Run `npm run eval` to run guardrail tests and a fresh benchmark. The runner allows up to six turns. For actionable options it selects the first displayed choice by ordinal, raising only a profile default when necessary. It never raises a spoken limit. It sends a separate yes for each pending preview, including a second approval above ₹2,000. The scorer checks the chosen quantity, preview, placed lines and cleared cart. It uses catalogue checks and reply heuristics for availability and clarification. Database snapshots provide the constraint checks.
 
-The runner now paces free requests and stops on daily exhaustion. After quota resets use `npm run eval -- --resume eval-results/<timestamp>` to retain prior non-rate-limited responses with matching model and inputs, including task failures. Use a fresh run to benchmark changed code. Recompute a summary with `node scripts/score.mjs eval-results/<timestamp>`.
+Private transcripts, events and snapshots stay in `eval-results/<timestamp>`. Recompute a summary with `node scripts/score.mjs eval-results/<timestamp>`. After rate limits reset, `npm run eval -- --resume eval-results/<timestamp>` retains non-rate-limited responses, including task failures, for matching protocol, inputs and model. Use a fresh run for changed code.
+
+The [earlier free-model baseline](docs/eval-2026-12-26.json) had 30 rate limits and five successes.

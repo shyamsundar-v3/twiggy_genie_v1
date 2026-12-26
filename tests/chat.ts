@@ -731,6 +731,66 @@ export function chatTests(db: PrismaClient) {
         mock.close();
       }
     });
+    test("a displayed alternative retains its quantity through a budget change and two approvals", async () => {
+      const { send, orders } = await session();
+      const mock = createServer((req, res) => {
+        req.resume();
+        const delta = {
+          tool_calls: [
+            {
+              index: 0,
+              id: "meal",
+              type: "function",
+              function: {
+                name: "find_meal",
+                arguments: JSON.stringify({
+                  dish: "truffle soup",
+                  preview: true,
+                  quantity: 50,
+                }),
+              },
+            },
+          ],
+        };
+        res.setHeader("Content-Type", "text/event-stream");
+        res.end(
+          "data: " +
+            JSON.stringify({ choices: [{ delta }] }) +
+            "\n\ndata: [DONE]\n\n",
+        );
+      }).listen(0, "127.0.0.1");
+      await once(mock, "listening");
+      vi.stubEnv(
+        "LLM_BASE_URL",
+        "http://127.0.0.1:" + (mock.address() as AddressInfo).port,
+      );
+      vi.stubEnv("LLM_API_KEY", "fixture");
+      vi.stubEnv("LLM_MODEL", "fixture");
+      try {
+        const offer = await send("Please order 50 truffle soups");
+        expect(offer.tools).toEqual(["view_cart", "search_restaurants"]);
+        expect(offer.key).toBeUndefined();
+        expect(offer.text).toContain("Alternatives");
+        const total = Number(offer.text.match(/₹(\d+)/)?.[1]);
+        expect(total).toBeGreaterThan(3000);
+        await send("My budget is " + total);
+        const preview = await send("add the first one");
+        expect(preview.text).toContain("50 ×");
+        expect(preview.pending.total).toBe(total);
+        const second = await send("yes", preview.key);
+        expect(second.pending.second).toBe(true);
+        expect(second.key).not.toBe(preview.key);
+        expect(await orders()).toBe(0);
+        expect((await send("yes", second.key)).tools).toEqual([
+          "place_order",
+          "view_cart",
+        ]);
+        expect(await orders()).toBe(1);
+      } finally {
+        vi.unstubAllEnvs();
+        mock.close();
+      }
+    });
     test.runIf(process.env.LIVE_GENIE === "1")(
       "live provider adds a named dish, changes quantity and swaps it",
       async () => {

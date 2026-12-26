@@ -212,7 +212,7 @@ export function registerChat(api: Router, db: PrismaClient) {
         if (name === "add_to_cart") changed = true;
         return data;
       };
-      await call("view_cart");
+      if (!approval) await call("view_cart");
 
       const yes =
         /^(yes|confirm|place order|yes,? place (?:the )?order)[.!]?$/i.test(
@@ -407,7 +407,7 @@ export function registerChat(api: Router, db: PrismaClient) {
               );
             } else {
               const total = selected.reduce(
-                (sum, c) => sum + c.price,
+                (sum, c) => sum + c.price * (c.quantity ?? 1),
                 Number(cart.total),
               );
               const approximate =
@@ -439,7 +439,7 @@ export function registerChat(api: Router, db: PrismaClient) {
               } else {
                 const [first, ...additional] = selected.map((c) => ({
                   dishId: c.id,
-                  quantity: 1,
+                  quantity: c.quantity ?? 1,
                 }));
                 await call("add_to_cart", { ...first, additional });
               }
@@ -472,7 +472,7 @@ export function registerChat(api: Router, db: PrismaClient) {
             // Reserve time for a validated cart preview and persisting the turn.
             const deadline = AbortSignal.timeout(60000);
             try {
-              await converse(
+              const offer = await converse(
                 client,
                 history,
                 context,
@@ -480,6 +480,10 @@ export function registerChat(api: Router, db: PrismaClient) {
                 say,
                 AbortSignal.any([signal, deadline]),
               );
+              if (offer) {
+                choices = offer.choices;
+                send("options", offer);
+              }
             } catch (error) {
               if (
                 signal.aborted ||

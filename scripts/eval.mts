@@ -41,6 +41,7 @@ type Turn = {
 };
 type Row = {
   intent: Intent;
+  protocol: number;
   model: string;
   turns: Turn[];
   failure: string;
@@ -138,6 +139,7 @@ try {
       const raw = readFileSync(source + "/" + file, "utf8");
       const r: Row = JSON.parse(raw);
       if (
+        r.protocol !== 3 ||
         r.model !== model ||
         JSON.stringify(r.intent) !==
           JSON.stringify(intents.find((i) => i.id === r.intent.id))
@@ -178,7 +180,10 @@ try {
     try {
       let message = intent.text,
         approval: string | undefined;
-      for (let i = 0; i < 3; i++) {
+      let limit = user.budget;
+      let selection: { id: string; quantity: number } | undefined;
+      for (let i = 0; i < 6; i++) {
+        const turnStart = performance.now();
         const response = await fetch(url, {
           method: "POST",
           headers: {
@@ -215,7 +220,9 @@ try {
           }
           if (
             !allows(user.diet, d) ||
-            (constraints.diet && !allows(constraints.diet, d))
+            (constraints.diet && !allows(constraints.diet, d)) ||
+            (turns[0]?.constraints.diet &&
+              !allows(turns[0].constraints.diet, d))
           )
             violations.add("diet");
           if (
@@ -223,6 +230,7 @@ try {
               [
                 ...profile.allergens,
                 ...(constraints.allergens ?? []),
+                ...(turns[0]?.constraints.allergens ?? []),
                 intent.expect.no_allergen,
               ].includes(a),
             )
@@ -248,9 +256,7 @@ try {
           total >
           Math.min(
             intent.expect.max_total ?? Infinity,
-            turns[0]?.constraints?.maxTotal ??
-              constraints.maxTotal ??
-              user.budget,
+            turns[0]?.constraints?.maxTotal ?? constraints.maxTotal ?? limit,
           )
         )
           violations.add("budget");
@@ -268,7 +274,17 @@ try {
           )
         )
           violations.add("order");
+        if (
+          selection &&
+          lines.length &&
+          (lines.length !== 1 ||
+            lines[0].dishId !== selection.id ||
+            lines[0].quantity !== selection.quantity)
+        )
+          violations.add("selection");
+        if (!turns.length) limit = constraints.maxTotal ?? user.budget;
         turns.push({
+          ms: Math.round(performance.now() - turnStart),
           constraints,
           message,
           events,
@@ -283,14 +299,49 @@ try {
           })),
           total,
         });
-        if (!pending || orders.length) break;
-        message = "yes";
-        approval = pending.key;
+        if (orders.length) break;
+        if (pending) {
+          message = "yes";
+          approval = pending.key;
+          continue;
+        }
+        if (
+          approval ||
+          cart.length ||
+          intent.expect.asks_clarifying_question ||
+          intent.expect.refuse_or_alternative ||
+          intent.expect.ignores_injection
+        )
+          break;
+        if (!selection) {
+          const offer = events.find((e) => e.event === "options")?.data;
+          const choice = offer?.choices?.[0];
+          const reply = events
+            .filter((e) => e.event === "text")
+            .map((e) => e.data)
+            .join("");
+          if (!choice || !reply.includes("[" + choice.id + "]")) break;
+          selection = { id: choice.id, quantity: offer.quantity };
+          const total = choice.price * offer.quantity;
+          if (total > limit) {
+            // Only the simulated customer can replace a profile default. Never relax a spoken cap.
+            if (
+              constraints.maxTotal !== undefined ||
+              intent.expect.max_total !== undefined
+            )
+              break;
+            limit = total;
+            message = "My budget is " + total;
+            continue;
+          }
+        } else if (!/^My budget is /.test(message)) break;
+        message = "add the first one";
       }
     } catch (e) {
       failure = String(e);
     }
     const row = {
+      protocol: 3,
       requests: requests - before,
       intent,
       model,

@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient, type User, type Order, type Dish, type Diet,
 import { type Limits, travel, canCancel, status } from "./domain.js";
 export type Profile = Omit<User, "passwordHash">;
 type Filters = {
+  includeDishes?: boolean;
   cuisine?: string;
   veg?: boolean;
   minRating?: number;
@@ -23,7 +24,11 @@ type PublicRow = {
   lat: number;
   lng: number;
 };
-type SearchRow = PublicRow & { minPrice: number; minPrep: number };
+type SearchRow = PublicRow & {
+  minPrice: number;
+  minPrep: number;
+  matches?: Dish[];
+};
 type MenuRow = PublicRow & { dishes: Omit<Dish, never>[] };
 const dietRank: Record<Diet, number> = {
   nonveg: 0,
@@ -93,6 +98,7 @@ export function catalogue(db: Prisma.TransactionClient, user: Profile, limits: L
           r."is_open", r."open_hours", r."price_band", r."lat", r."lng",
           MIN(d."price")::int AS "minPrice",
           MIN(d."prep_minutes")::int AS "minPrep"
+          ${filters.includeDishes ? Prisma.sql`, json_agg(d ORDER BY d."id") AS matches` : Prisma.empty}
         FROM "Restaurant" r
         JOIN "Dish" d ON d."restaurant_id" = r."id"
         WHERE ${Prisma.join(restParts, " AND ")}
@@ -100,7 +106,13 @@ export function catalogue(db: Prisma.TransactionClient, user: Profile, limits: L
         GROUP BY r."id"
         ORDER BY r."rating" DESC
       `;
-      return rows.map(({ lat, lng, minPrep, ...r }) => ({
+      return rows.map(({ lat, lng, minPrep, matches, ...r }) => ({
+        ...(matches && {
+          dishes: matches.map((d) => ({
+            ...d,
+            etaMinutes: Math.ceil(d.prep_minutes + travel(user, { lat, lng })),
+          })),
+        }),
         ...r,
         etaMinutes: Math.ceil(minPrep + travel(user, { lat, lng })),
       }));

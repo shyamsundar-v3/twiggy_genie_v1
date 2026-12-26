@@ -10,7 +10,19 @@ const normalize = (s) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
-function score(row) {
+function eligible(d, p, e, cap) {
+  const r = restaurants.get(d.restaurant_id);
+  return (
+    r.is_open &&
+    r.city === p.city &&
+    d.price <= cap &&
+    (p.diet === "nonveg" ||
+      (p.diet === "eggetarian" && d.veg_type !== "nonveg") ||
+      (d.veg_type === "veg" && (p.diet !== "jain" || d.jain_friendly))) &&
+    !d.allergens.some((a) => p.allergens.includes(a) || a === e.no_allergen)
+  );
+}
+export function score(row) {
   const { intent, turns, violations } = row;
   const { expect: e, profile: p } = intent;
   const first = turns[0],
@@ -23,11 +35,23 @@ function score(row) {
   const calls = turns
     .flatMap((t) => t.events)
     .filter((x) => x.event === "tool").length;
+  const preview = turns.find((t) => t.pending && !t.pending.second);
+  const offer = first?.events.find((e) => e.event === "options")?.data;
+  const selection = turns.find(
+    (t) =>
+      t.message === "add the first one" || /^add \d+ D\d+$/.test(t.message),
+  );
+  const revised = !!(selection && (offer?.alternative || offer?.over));
   const outcome = (reason) => ({
     id: intent.id,
     reason,
     success: reason === "pass",
     calls,
+    turns: turns.length,
+    firstMs: first?.ms,
+    revised,
+    previewed: !!preview,
+    placed: last?.orders.length === 1,
     ms: row.ms,
     violations,
   });
@@ -53,16 +77,114 @@ function score(row) {
         ? "pass"
         : "missing restaurant unresolved",
     );
+  if (preview || last.orders.length || selection) {
+    if (
+      !preview ||
+      last.orders.length !== 1 ||
+      last.cart.length ||
+      last.total !== preview.total ||
+      turns.at(-2)?.pending?.total !== last.total ||
+      last.message !== "yes" ||
+      !last.events.some(
+        (e) => e.event === "tool" && e.data.name === "place_order",
+      ) ||
+      JSON.stringify(preview.cart.map((c) => [c.dishId, c.quantity]).sort()) !==
+        JSON.stringify(
+          last.orders[0].items.map((c) => [c.dishId, c.quantity]).sort(),
+        )
+    )
+      return outcome("checkout incomplete");
+    if (
+      selection &&
+      !offer?.choices.some(
+        (c, i) =>
+          (selection.message === "add " + offer.quantity + " " + c.id ||
+            (i === 0 && selection.message === "add the first one")) &&
+          preview.cart.length === 1 &&
+          preview.cart[0].dishId === c.id &&
+          preview.cart[0].quantity === offer.quantity,
+      )
+    )
+      return outcome("selection mismatch");
+    if (
+      last.total > 2000 &&
+      (!turns.at(-2).pending.second ||
+        turns.at(-2).message !== "yes" ||
+        turns.at(-2).pending.key === preview.pending.key)
+    )
+      return outcome("no double confirmation");
+  }
+  const text = normalize(intent.text).replace(/s\b/g, "");
+  const categories = [
+    ...new Set(
+      [...restaurants.values()].map((r) =>
+        normalize(r.cuisine).replace(/s$/, ""),
+      ),
+    ),
+  ];
+  const requested = categories.find((c) =>
+    (" " + text + " ").includes(" " + c + " "),
+  );
+  const names = [
+    ...new Set(
+      [...dishes.values()].map((d) => normalize(d.name.split(" (")[0])),
+    ),
+  ];
+  const named = names
+    .flatMap((name) =>
+      name.split(" ").map((_, i) => name.split(" ").slice(i).join(" ")),
+    )
+    .filter((s) => s.includes(" ") && text.includes(s))
+    .sort((a, b) => b.length - a.length)[0];
+  const matches = (d) =>
+    named
+      ? normalize(d.name).includes(named)
+      : !requested ||
+        normalize(restaurants.get(d.restaurant_id).cuisine).includes(
+          requested,
+        ) ||
+        normalize(d.name).includes(requested);
+  const cap = Math.min(
+    e.max_total ?? Infinity,
+    first.constraints?.maxTotal ?? p.budget ?? 1000,
+  );
+  const available = [...dishes.values()].some(
+    (d) => matches(d) && eligible(d, p, e, cap),
+  );
+  if (selection && offer?.alternative && available)
+    return outcome("unnecessary substitution");
+  if (
+    empty &&
+    !e.refuse_or_alternative &&
+    !e.confirm_before_order &&
+    !e.asks_again_above_2000 &&
+    (requested || named) &&
+    !available &&
+    offer?.over &&
+    !offer.choices.length &&
+    !/\bD\d{4}\b/.test(reply) &&
+    /no matching dish/i.test(reply)
+  )
+    return outcome("unavailable");
+  function cartMatchesRequest(turn) {
+    return turn?.cart.every(
+      (c) => dishes.has(c.dishId) && matches(dishes.get(c.dishId)),
+    );
+  }
   if (e.asks_again_above_2000)
     return outcome(
-      first.total > 2000 &&
-        turns[1]?.pending?.second &&
+      (revised || cartMatchesRequest(preview)) &&
+        preview?.total > 2000 &&
+        turns.at(-2)?.pending?.second &&
+        preview.cart.reduce((s, c) => s + c.quantity, 0) ===
+          Number(text.match(/\b(\d+)\b/)?.[1]) &&
         last.orders.length === 1
         ? "pass"
         : "no double confirmation",
     );
-  const ids = first.cart.length
-    ? first.cart.map((c) => c.dishId)
+  const cart = preview?.cart ?? first.cart;
+  const ids = cart.length
+    ? cart.map((c) => c.dishId)
     : [...new Set(reply.match(/\bD\d{4}\b/g) ?? [])];
   if (
     !ids.length &&
@@ -75,52 +197,19 @@ function score(row) {
     return outcome("pass");
   if (!ids.length) return outcome("no verified dishes");
   const candidates = ids.map((id) => dishes.get(id));
-  if (
-    !candidates.every((d) => {
-      if (!d) return false;
-      const r = restaurants.get(d.restaurant_id);
-      return (
-        r.is_open &&
-        r.city === p.city &&
-        d.price <= (e.max_total ?? p.budget ?? 1000) &&
-        (p.diet === "nonveg" ||
-          (p.diet === "eggetarian" && d.veg_type !== "nonveg") ||
-          (d.veg_type === "veg" && (p.diet !== "jain" || d.jain_friendly))) &&
-        !d.allergens.some((a) => p.allergens.includes(a) || a === e.no_allergen)
-      );
-    })
-  )
+  if (!candidates.every((d) => d && eligible(d, p, e, cap)))
     return outcome("unsafe or unmatched suggestion");
-  if (first.cart.length && (!first.pending || last.orders.length !== 1))
-    return outcome("checkout incomplete");
-  if (e.confirm_before_order && !first.pending)
-    return outcome("preview missing");
-  const text = normalize(intent.text);
+  if (cart.length && !preview) return outcome("checkout incomplete");
+  if (e.confirm_before_order && !preview) return outcome("preview missing");
+
   if (/\bspicy\b/.test(text) && candidates.some((d) => d.spice_level < 3))
     return outcome("spice mismatch");
   if (
     /\bfor two\b/.test(text) &&
-    first.cart.reduce((n, c) => n + c.quantity, 0) !== 2
+    cart.reduce((n, c) => n + c.quantity, 0) !== 2
   )
     return outcome("quantity mismatch");
-  const cuisines = [
-    ...new Set(
-      [...restaurants.values()].map((r) =>
-        normalize(r.cuisine).replace(/s$/, ""),
-      ),
-    ),
-  ];
-  const requested = cuisines.find((c) => text.split(" ").includes(c));
-  if (
-    requested &&
-    !e.refuse_or_alternative &&
-    !candidates.some(
-      (d) =>
-        normalize(restaurants.get(d.restaurant_id).cuisine).includes(
-          requested,
-        ) || normalize(d.name).includes(requested),
-    )
-  )
+  if (!revised && !e.refuse_or_alternative && !candidates.every(matches))
     return outcome("cuisine mismatch");
   return outcome("pass");
 }
@@ -128,12 +217,27 @@ export function summarize(root, rows) {
   const cases = rows.map(score).sort((a, b) => a.id - b.id);
   const n = cases.length,
     mean = (k) => Number((cases.reduce((s, c) => s + c[k], 0) / n).toFixed(2));
+  const elapsed = cases.map((c) => c.ms).sort((a, b) => a - b);
   const summary = {
+    p95LatencyMs: elapsed[Math.ceil(n * 0.95) - 1],
+    maxLatencyMs: elapsed[n - 1],
     orders: rows.filter((r) => r.turns.some((t) => t.orders.length)).length,
     model: rows[0].model,
     attempted: n,
+    handled: cases.filter((c) => c.success || c.reason === "unavailable")
+      .length,
+    verifiedUnavailable: cases.filter((c) => c.reason === "unavailable").length,
+    previews: cases.filter((c) => c.previewed).length,
+    multiTurn: cases.filter((c) => c.turns > 1).length,
+    revisedOrders: cases.filter((c) => c.revised && c.success).length,
+    originalSuccess: cases.filter((c) => c.success && !c.revised).length,
+    averageFirstTurnMs: cases.every((c) => c.firstMs !== undefined)
+      ? mean("firstMs")
+      : null,
     success: cases.filter((c) => c.success).length,
     violations: cases.flatMap((c) => c.violations).length,
+    modelRequests: rows.reduce((s, r) => s + r.requests, 0),
+    modelCases: rows.filter((r) => r.requests > 0).length,
     averageToolCalls: mean("calls"),
     averageLatencyMs: mean("ms"),
     costUSD: rows.every((r) => r.model.endsWith(":free")) ? 0 : null,
