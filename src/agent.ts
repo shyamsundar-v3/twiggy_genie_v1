@@ -214,13 +214,28 @@ export async function converse(
     Array.isArray(context.cart.items) &&
     !context.cart.items.length;
   if (fresh) tools.unshift(mealTool);
+  // A request to choose an item can be actionable without a named meal.
+  // Require two independent constraints so vague requests still get a question.
+  const limits = context.constraints;
+  const chooseForMe =
+    /\b(?:order|get|bring|pick|choose)(?: me)? (?:something|anything)\b/i.test(
+      requestText,
+    ) &&
+    [
+      limits.maxTotal != null,
+      limits.maxEta != null,
+      limits.minSpice != null || limits.maxSpice != null,
+      !!limits.diet,
+      !!limits.allergens?.length,
+    ].filter(Boolean).length >= 2;
   const constrainedMeal =
     fresh &&
     history.length === 1 &&
-    /\b(food|meal|lunch|dinner|breakfast|snack)\b/i.test(requestText) &&
-    /\b(veg|vegetarian|vegan|jain|eggetarian|allergic|free|without|under|below|spicy)\b/i.test(
-      requestText,
-    ) &&
+    (chooseForMe ||
+      (/\b(food|meal|lunch|dinner|breakfast|snack)\b/i.test(requestText) &&
+        /\b(veg|vegetarian|vegan|jain|eggetarian|allergic|free|without|under|below|spicy)\b/i.test(
+          requestText,
+        ))) &&
     !/[?]|\b(and|or|except|cancel|track|both|why|how|what)\b/i.test(
       requestText,
     );

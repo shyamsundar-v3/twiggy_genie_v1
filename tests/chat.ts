@@ -847,6 +847,20 @@ export function chatTests(db: PrismaClient) {
       }
     });
     test.runIf(process.env.LIVE_GENIE === "1")(
+      "a constrained request to choose a dish reaches a preview without placing",
+      async () => {
+        const { send, orders } = await session();
+        const choice = await send(
+          "Get me something spicy below ₹300 within 30 minutes",
+        );
+        expect(choice.tools).toContain("search_restaurants");
+        expect(choice.tools).toContain("preview_order");
+        expect(choice.pending.total).toBeLessThan(300);
+        expect(await orders()).toBe(0);
+      },
+      90000,
+    );
+    test.runIf(process.env.LIVE_GENIE === "1")(
       "live provider adds a named dish, changes quantity and swaps it",
       async () => {
         const { send, orders } = await session();
