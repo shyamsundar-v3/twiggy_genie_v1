@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Call } from "./agent.js";
 import { mealPeriod, type Period } from "./period.js";
+import { weatherSummary, type cityWeather } from "./weather.js";
 
 // These are preferences, never availability rules. A filtered menu can
 // still offer other dishes when none of these styles are available.
@@ -21,6 +22,10 @@ export function suggestionPeriod(
     .trim()
     .replace(/[?!.]+$/, "")
     .replace(/\s+(?:under|below|within|up to)\s*(?:₹|rs\.?|inr)?\s*[\d,]+$/, "")
+    .replace(
+      /\s+(?:based on|for|in|given|considering|according to) (?:the |this |today['’]s |my city['’]s )?(?:current |local )?weather(?: in my city| today| right now)?$/,
+      "",
+    )
     .replace(/^(?:please )?(?:suggest|recommend|show|give)(?: me)?\s+/, "")
     .replace(
       /^(?:what should i (?:eat|order|have)|what (?:do|would|can) you recommend)(?: for)?\b/,
@@ -34,7 +39,7 @@ export function suggestionPeriod(
     if (text === period.toLowerCase()) return period;
   }
   if (
-    /^(?:meal|food)$/.test(text) ||
+    /^(?:meal|food|weather(?:[- ]based)?(?: food| meal)?)$/.test(text) ||
     (/^(?:now|right now|at this time|today)$/.test(text) &&
       text !== message.toLowerCase()) ||
     (!text &&
@@ -122,11 +127,19 @@ export async function findMeal(
   call: Call,
   say: (text: string) => void,
   explicitLimit = false,
-  suggestion?: { period: Period; restaurantId?: string },
+  suggestion?: { period: Period; restaurantId?: string } & (
+    | { city: string; weather: ReturnType<typeof cityWeather> }
+    | { city?: never; weather?: never }
+  ),
 ) {
   const p = plan.parse(input);
   const { quantity } = p;
-  const result = await call("search_restaurants", { includeDishes: true });
+  const [result, weather] = await Promise.all([
+    call("search_restaurants", { includeDishes: true }),
+    suggestion?.weather,
+  ]);
+  if (suggestion?.city && weather !== undefined)
+    say(weatherSummary(suggestion.city, weather) + "\n\n");
   const open = menus
     .parse(result.restaurants)
     .filter(
@@ -165,6 +178,7 @@ export async function findMeal(
   const words = dish.split(" ").filter((w) => w.length > 2);
   const rank = (d: (typeof all)[number]) =>
     d.rating +
+    (weather?.match.test(d.name) ? 12 : 0) +
     (suggestion && preferences[suggestion.period].test(d.name) ? 10 : 0) +
     words.filter((w) => norm(d.name).includes(w)).length * 10 +
     (p.light && /salad|khichdi|idli|sprout|upma/i.test(d.name) ? 10 : 0);
@@ -229,7 +243,10 @@ export async function findMeal(
         ? "No matching dish fits your budget."
         : "Available options:";
   say(
-    heading +
+    (weather && choices.some((d) => weather.match.test(d.name))
+      ? weather.reason + "\n"
+      : "") +
+      heading +
       "\n" +
       choices
         .map(

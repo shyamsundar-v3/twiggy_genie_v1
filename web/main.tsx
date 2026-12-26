@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowUp,
   ArrowUpRight,
+  CloudSun,
   Check,
   ChevronDown,
   MapPin,
@@ -369,7 +370,16 @@ function App() {
                         <code>{JSON.stringify(t.args)}</code>
                       </details>
                     ))}
-                    {m.content && <div className="bubble">{m.content}</div>}
+                    {m.content && <div className="bubble">
+                      {m.role === "assistant" && m.content.includes("IST · Open-Meteo")
+                        ? m.content.split("IST · Open-Meteo").map((part, index) => (
+                            <React.Fragment key={index}>
+                              {index > 0 && <>IST · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></>}
+                              {part}
+                            </React.Fragment>
+                          ))
+                        : m.content}
+                    </div>}
                     {busy && i === messages.length - 1 && !m.content && (
                       <span className="thinking">Thinking…</span>
                     )}
@@ -402,11 +412,12 @@ function App() {
               </button>
               <button
                 className="mealPicks"
+                title={"Suggestions for the current weather in " + profile.city}
                 disabled={busy || !!pending || !!input.trim()}
-                onClick={() => send("What should I eat right now?")}
+                onClick={() => send("What should I eat based on the current weather?")}
               >
-                <Utensils size={14} />
-                {period} picks
+                <CloudSun size={15} />
+                {period} picks · Weather
               </button>
             </div>
             <form

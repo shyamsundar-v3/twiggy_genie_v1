@@ -1,5 +1,6 @@
 import { handleEdit } from "./edits.js";
 import { findMeal, suggestionPeriod } from "./meal.js";
+import { cityWeather } from "./weather.js";
 import { digest as hashInvite } from "./auth.js";
 import { browse, selection } from "./replies.js";
 import OpenAI from "openai";
@@ -333,6 +334,8 @@ export function registerChat(api: Router, db: PrismaClient) {
             true,
             {
               period,
+              city: user.city,
+              weather: cityWeather(db, user.city),
               restaurantId:
                 typeof cart.restaurantId === "string"
                   ? cart.restaurantId

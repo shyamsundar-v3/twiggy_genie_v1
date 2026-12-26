@@ -8,7 +8,11 @@ The chat displays tool calls and live delivery progress. With an empty personal 
 
 ## Meal suggestions
 
-Tap the meal picks button beside Budget or ask “What should I eat right now?” for up to three suggestions. You can also ask “Suggest dinner under ₹350” at any hour. Choose “add the first one” to see a cart preview. Suggestions alone leave the cart unchanged.
+Tap the weather and meal picks button beside Budget or ask “What should I eat based on the current weather?” for up to three suggestions. You can also ask “Suggest dinner under ₹350” at any hour. Choose “add the first one” to see a cart preview. Suggestions alone leave the cart unchanged.
+
+Genie fetches [Open-Meteo current conditions](https://open-meteo.com/en/docs) for the delivery city and shows the estimate time in IST. Rain favours warm savoury dishes. Otherwise a feels-like temperature of 30°C or above favours lighter options, 18°C or below favours heartier food, and mild weather favours everyday staples. Weather affects ranking only. If the lookup fails, Genie explains that it is using meal time alone.
+
+The demo uses the [non-commercial Open-Meteo service](https://open-meteo.com/en/terms) without an API key. Set `LIVE_WEATHER=1` when running `npm test` to exercise all six cities against the live service.
 
 All six cities use India time. Breakfast starts at 5 am, lunch at 11 am, evening snacks at 4 pm, dinner at 7 pm and late-night picks at 11 pm. These periods affect ranking only. Genie uses open restaurants, your restrictions and the remaining budget. When you already have items in your cart, suggestions come from the same restaurant.
 

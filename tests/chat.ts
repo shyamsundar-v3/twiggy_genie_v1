@@ -7,6 +7,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createApp } from "../src/api.js";
 import { tighten } from "../src/agent.js";
 import { digest } from "../src/auth.js";
+import * as weather from "../src/weather.js";
 export function chatTests(db: PrismaClient) {
   describe("Genie through real MCP", () => {
     async function session(guest = false) {
@@ -63,26 +64,59 @@ export function chatTests(db: PrismaClient) {
       }
       return { send, orders, userId, token };
     }
+    test.runIf(process.env.LIVE_WEATHER === "1")(
+      "live city weather reaches meal recommendations across all delivery cities",
+      async () => {
+        const { send, userId } = await session();
+        const cities = await db.restaurant.findMany({
+          distinct: ["city"],
+          select: { city: true },
+        });
+        expect(cities).toHaveLength(6);
+        for (const { city } of cities) {
+          await db.user.update({ where: { id: userId }, data: { city } });
+          const picks = await send(
+            "What should I eat based on the current weather?",
+          );
+          console.log(picks.text.split("\n").slice(0, 5).join(" "));
+          expect(picks.text).toContain(city + " · ");
+          expect(picks.text).toContain("IST · Open-Meteo");
+          expect(picks.text).toMatch(/\[D\d+\]/);
+          expect(picks.tools).toEqual(["view_cart", "search_restaurants"]);
+        }
+      },
+      45000,
+    );
     test("time-based suggestions are read-only, selectable and stay within the cart budget", async () => {
       const { send, userId, orders } = await session();
-      const picks = await send("What should I eat right now?");
-      expect(picks.tools).toEqual(["view_cart", "search_restaurants"]);
-      expect(picks.text).toMatch(/picks\n/);
-      expect(picks.key).toBeUndefined();
-      expect(await db.cartItem.count({ where: { userId } })).toBe(0);
-      const first = picks.text.match(/\[(D\d+)\]/)?.[1];
-      expect(first).toBeTruthy();
-      const preview = await send("add the first one");
-      expect(preview.key).toBeTruthy();
-      expect(await db.cartItem.findFirst({ where: { userId } })).toMatchObject({
-        dishId: first,
-      });
-      const more = await send(
-        "Suggest dinner under ₹" + (preview.pending.total + 1),
-      );
-      expect(more.text).toContain("₹0 left");
-      expect(more.key).toBeUndefined();
-      expect(await orders()).toBe(0);
+      const spy = vi.spyOn(weather, "cityWeather").mockResolvedValue(null);
+      try {
+        const picks = await send("What should I eat right now?");
+        expect(picks.text).toContain(
+          "Current weather unavailable in Bengaluru",
+        );
+        expect(picks.tools).toEqual(["view_cart", "search_restaurants"]);
+        expect(picks.text).toMatch(/picks\n/);
+        expect(picks.key).toBeUndefined();
+        expect(await db.cartItem.count({ where: { userId } })).toBe(0);
+        const first = picks.text.match(/\[(D\d+)\]/)?.[1];
+        expect(first).toBeTruthy();
+        const preview = await send("add the first one");
+        expect(preview.key).toBeTruthy();
+        expect(
+          await db.cartItem.findFirst({ where: { userId } }),
+        ).toMatchObject({
+          dishId: first,
+        });
+        const more = await send(
+          "Suggest dinner under ₹" + (preview.pending.total + 1),
+        );
+        expect(more.text).toContain("₹0 left");
+        expect(more.key).toBeUndefined();
+        expect(await orders()).toBe(0);
+      } finally {
+        spy.mockRestore();
+      }
     });
     test("guests can edit a cart but cannot order through chat or HTTP", async () => {
       const { send, orders, token } = await session(true);

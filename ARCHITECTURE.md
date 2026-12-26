@@ -16,6 +16,8 @@ Preview issues an expiring single-use random confirmation bound to the user and 
 
 ## Delivery
 
+Personal meal suggestions request weather from Open-Meteo in parallel with MCP menu search. The server sends only the city's mean restaurant coordinates rounded to two decimals and the requested weather fields. It never sends the user’s delivery address, token or chat. A per-instance cache shares requests by city for up to five minutes and retries failed lookups after 15 seconds. Weather is optional. A three-second HTTP timeout, invalid data or an estimate older than 30 minutes triggers time-only suggestions. Diet, allergens, spice, delivery time, budget and the cart restaurant still constrain the results.
+
 Search supports cuisine, vegetarian status, price, rating and ETA filters. The closed flag is authoritative. Opening hours are informational so simulations are independent of wall-clock time. ETA in minutes is the ceiling of maximum dish preparation time plus haversine kilometres divided by 25 km/h times 60. Totals exclude fees and taxes.
 
 Timestamps drive PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED across restarts. Server-sent events push progress to chat. Streams include event IDs and a retry interval, close ahead of the function deadline and resume from Last-Event-ID with fresh ownership and status checks. Delivery and cancellation end tracking.
