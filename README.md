@@ -48,7 +48,29 @@ npx --yes @modelcontextprotocol/inspector@2.20.0 --cli "$base/mcp" --transport h
 
 The same Inspector checks against the deployed endpoint listed eight tools and returned an empty cart. Streamable HTTP exposes typed `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Use the same user's bearer token throughout.
 
+## Testing by priority
+
+Run `npm test` for the default suite or `npm test -- -t "P0|P1|P2"` to run just the labelled recommendation tests. The full suite also includes the separate API, MCP and checkout tests.
+
+| Priority | What the recommendation tests check |
+| --- | --- |
+| P0 | Diet, allergies, city, open status, spice, ETA, cart restaurant and remaining budget constrain the options before ranking. |
+| P1 | Weather and meal time can reinforce or compete with one another. Rain takes precedence over heat. A stronger rating can offset a weather preference. |
+| P2 | A lower price breaks a tied score. The weather cache refreshes after five minutes and retries a failed lookup after 15 seconds. |
+
+The six city tests cover 1,800 combinations of four diets, three remaining budgets (₹0, ₹149 and ₹1,000), five meal periods and five simulated weather states (hot, cool, mild, storm and unavailable). They use the seeded PostgreSQL catalogue and check the ranked choices against eligible dishes. The separate live tests run through the chat and MCP endpoints.
+
+To include the configured model and live weather in PowerShell, run the following from the project root.
+
+```powershell
+$env:LIVE_GENIE = "1"
+$env:LIVE_WEATHER = "1"
+node -r dotenv/config node_modules/vitest/vitest.mjs run
+```
+
 ## Evaluation
+
+The [priority test rerun](docs/eval-priorities-2026-12-26.json) completed 39 of 40 tasks, including four accepted revisions. All 21 previews became orders with zero recorded violations. Mean latency was 4.97 s and p95 was 9.12 s. The cheapest eligible dish for case 34 cost ₹184, above the customer's limit. The separate test suite passed 104 of 104 tests with live model and weather checks enabled.
 
 The [26 December 2026 live report](docs/eval-live-2026-12-26.json) covers all 40 sample intents with `agy/gemini-4-hydrogen-low`. Each case uses a fresh account, local HTTP chat, real MCP and isolated PostgreSQL. The model handled 35 cases in 35 calls. Five empty-cart quantity edits took the deterministic clarification path.
 

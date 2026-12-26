@@ -99,3 +99,35 @@ test("weather prompts retain explicit meal times and leave named dishes alone", 
   expect(suggestionPeriod("Weather-based suggestions")).toBeTruthy();
   expect(suggestionPeriod("Suggest noodles for this weather")).toBeUndefined();
 });
+
+test("P2 · refresh weather after five minutes and retry outages after 15 seconds", async () => {
+  const db = {
+    restaurant: { aggregate: async () => ({ _avg: { lat: 19, lng: 73 } }) },
+  } as unknown as PrismaClient;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ current }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(
+      Response.json({ current: { ...current, weather_code: 61 } }),
+    );
+  try {
+    const read = () => cityWeather(db, "Cache test");
+    expect((await read())?.condition).toBe("Clear");
+    clock.mockReturnValue(now + 299999);
+    expect((await read())?.condition).toBe("Clear");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(now + 300000);
+    expect(await read()).toBeNull();
+    clock.mockReturnValue(now + 314999);
+    expect(await read()).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    clock.mockReturnValue(now + 315000);
+    expect((await read())?.condition).toBe("Precipitation");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+    fetcher.mockRestore();
+  }
+});

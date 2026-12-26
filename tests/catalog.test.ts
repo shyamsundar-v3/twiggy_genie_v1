@@ -185,3 +185,5 @@ mcpTests(db);
 import { chatTests } from "./chat.js";
 chatTests(db);
 import {liveTests} from "./live.js"; liveTests(db);
+import { priorityTests } from "./priorities.js";
+priorityTests(db);
