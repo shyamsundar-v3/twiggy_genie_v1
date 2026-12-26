@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { findMeal } from "../src/meal.js";
+import { findMeal, suggestionPeriod } from "../src/meal.js";
+import { mealPeriod } from "../src/period.js";
 import { score } from "../scripts/score.mjs";
 
 const menus = {
@@ -29,6 +30,53 @@ const menus = {
     },
   ],
 };
+test.each([
+  ["04:59", "Late night"],
+  ["05:00", "Breakfast"],
+  ["11:00", "Lunch"],
+  ["16:00", "Evening snacks"],
+  ["19:00", "Dinner"],
+  ["23:00", "Late night"],
+])("selects the meal period at %s IST", (time, period) => {
+  const now = new Date("2026-12-26T" + time + ":00+05:30");
+  expect(mealPeriod(now)).toBe(period);
+  expect(suggestionPeriod("What should I eat right now?", now)).toBe(period);
+  expect(suggestionPeriod("Suggest breakfast under ₹300", now)).toBe(
+    "Breakfast",
+  );
+  expect(
+    suggestionPeriod("Suggest spicy noodles under ₹400", now),
+  ).toBeUndefined();
+});
+test("the same menu ranks differently at breakfast and dinner", async () => {
+  const r = menus.restaurants[0];
+  const dishes = [
+    ...r.dishes,
+    { ...r.dishes[0], name: "Dal Makhani", id: "D0002", rating: 5 },
+  ];
+  for (const period of ["Breakfast", "Dinner"] as const) {
+    const offer = await findMeal(
+      { quantity: 1, preview: false },
+      400,
+      async (name) => {
+        expect(name).toBe("search_restaurants");
+        return {
+          restaurants: [
+            { ...r, dishes },
+            { ...r, id: "R003", dishes },
+          ],
+        };
+      },
+      () => {},
+      true,
+      { period, restaurantId: r.id },
+    );
+    expect(offer?.choices[0].id).toBe(
+      period === "Breakfast" ? "D0001" : "D0002",
+    );
+    expect(offer?.choices.map((c) => c.restaurantId)).toEqual([r.id, r.id]);
+  }
+});
 async function request(input: object, limit = 1000, cap = false) {
   const calls: unknown[] = [];
   let reply = "";

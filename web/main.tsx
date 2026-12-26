@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Genie, Meal } from "./Art";
+import { mealPeriod } from "../src/period";
 import "./style.css";
 
 type Profile = {
@@ -100,6 +101,11 @@ async function api(
 const json = async (...args: Parameters<typeof api>) =>
   (await api(...args)).json();
 function App() {
+  const [period, setPeriod] = useState(() => mealPeriod());
+  useEffect(() => {
+    const timer = window.setInterval(() => setPeriod(mealPeriod()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [profile, setProfile] = useState(defaults),
     [cart, setCart] = useState<Cart>({ items: [], total: 0 }),
     [messages, setMessages] = useState<Message[]>([]),
@@ -393,6 +399,14 @@ function App() {
               <button disabled={busy} onClick={() => setModal("Preferences")}>
                 Budget {rupees(profile.budget)}
                 <ChevronDown size={14} />
+              </button>
+              <button
+                className="mealPicks"
+                disabled={busy || !!pending || !!input.trim()}
+                onClick={() => send("What should I eat right now?")}
+              >
+                <Utensils size={14} />
+                {period} picks
               </button>
             </div>
             <form

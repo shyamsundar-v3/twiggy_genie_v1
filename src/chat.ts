@@ -1,4 +1,5 @@
 import { handleEdit } from "./edits.js";
+import { findMeal, suggestionPeriod } from "./meal.js";
 import { digest as hashInvite } from "./auth.js";
 import { browse, selection } from "./replies.js";
 import OpenAI from "openai";
@@ -306,6 +307,7 @@ export function registerChat(api: Router, db: PrismaClient) {
             message,
           );
         const items = lines.parse(cart.items);
+        const period = !group && suggestionPeriod(message, now);
         const increase = message.match(
           /^increase (?:the )?quantity of (?:the )?(that|it|[a-z][a-z -]*?)(?: (?:with )?(?:price )?₹?(\d+)(?: price)?)?(?: to ([1-9]\d{0,5}))?[.!]?$/i,
         );
@@ -322,7 +324,26 @@ export function registerChat(api: Router, db: PrismaClient) {
           );
         if (/^(no|no thanks|don't order|stop)[.!]?$/i.test(message))
           say("No order placed. Your cart is unchanged.");
-        else if (
+        else if (period) {
+          const offer = await findMeal(
+            { quantity: 1, preview: false },
+            (constraints.maxTotal ?? user.budget) - Number(cart.total),
+            call,
+            say,
+            true,
+            {
+              period,
+              restaurantId:
+                typeof cart.restaurantId === "string"
+                  ? cart.restaurantId
+                  : undefined,
+            },
+          );
+          if (offer) {
+            choices = offer.choices;
+            send("options", offer);
+          }
+        } else if (
           /^(?:now )?i have (?:a )?(?:more|higher|larger) budget[.!]?$/i.test(
             message,
           )

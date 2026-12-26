@@ -279,6 +279,7 @@ small {
   color: #758078;
 }
 .filters {
+  flex-wrap: wrap;
   gap: 9px;
   margin-bottom: 12px;
 }
@@ -291,6 +292,14 @@ small {
 }
 .filters button:first-child {
   color: #357045;
+}
+.filters .mealPicks {
+  color: #983510;
+  background: #fff0e5;
+  border-color: #f4cfb7;
+}
+.mealPicks:disabled {
+  opacity: 0.55;
 }
 .composer {
   background: white;

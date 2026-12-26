@@ -1,5 +1,47 @@
 import { z } from "zod";
 import type { Call } from "./agent.js";
+import { mealPeriod, type Period } from "./period.js";
+
+// These are preferences, never availability rules. A filtered menu can
+// still offer other dishes when none of these styles are available.
+const preferences: Record<Period, RegExp> = {
+  Breakfast: /idli|upma|dosa|medu vada|paratha/i,
+  Lunch: /thali|rice|bowl|biryani|salad/i,
+  "Evening snacks": /chaat|puri|vada pav|dabeli|roll|pav bhaji|chikki/i,
+  Dinner: /curry|dal |butter|kadai|biryani|thali|rogan josh/i,
+  "Late night": /khichdi|upma|idli|salad|sprouts|roll/i,
+};
+
+export function suggestionPeriod(
+  message: string,
+  now = new Date(),
+): Period | undefined {
+  const text = message
+    .toLowerCase()
+    .trim()
+    .replace(/[?!.]+$/, "")
+    .replace(/\s+(?:under|below|within|up to)\s*(?:₹|rs\.?|inr)?\s*[\d,]+$/, "")
+    .replace(/^(?:please )?(?:suggest|recommend|show|give)(?: me)?\s+/, "")
+    .replace(
+      /^(?:what should i (?:eat|order|have)|what (?:do|would|can) you recommend)(?: for)?\b/,
+      "",
+    )
+    .trimStart()
+    .replace(/^(?:something|some food|a meal|ideas|suggestions)(?: for)?\b/, "")
+    .trim()
+    .replace(/ (?:ideas|picks|suggestions|options)$/, "");
+  for (const period of Object.keys(preferences) as Period[]) {
+    if (text === period.toLowerCase()) return period;
+  }
+  if (
+    /^(?:meal|food)$/.test(text) ||
+    (/^(?:now|right now|at this time|today)$/.test(text) &&
+      text !== message.toLowerCase()) ||
+    (!text &&
+      /^(?:what |suggest |recommend |give |show |please )/i.test(message))
+  )
+    return mealPeriod(now);
+}
 
 export const mealTool = {
   type: "function" as const,
@@ -80,6 +122,7 @@ export async function findMeal(
   call: Call,
   say: (text: string) => void,
   explicitLimit = false,
+  suggestion?: { period: Period; restaurantId?: string },
 ) {
   const p = plan.parse(input);
   const { quantity } = p;
@@ -88,7 +131,9 @@ export async function findMeal(
     .parse(result.restaurants)
     .filter(
       (r) =>
-        r.is_open && (!p.restaurant || clean(r.name) === clean(p.restaurant)),
+        r.is_open &&
+        (!suggestion?.restaurantId || r.id === suggestion.restaurantId) &&
+        (!p.restaurant || clean(r.name) === clean(p.restaurant)),
     );
   if (p.restaurant && !open.length) {
     say(
@@ -120,10 +165,21 @@ export async function findMeal(
   const words = dish.split(" ").filter((w) => w.length > 2);
   const rank = (d: (typeof all)[number]) =>
     d.rating +
+    (suggestion && preferences[suggestion.period].test(d.name) ? 10 : 0) +
     words.filter((w) => norm(d.name).includes(w)).length * 10 +
     (p.light && /salad|khichdi|idli|sprout|upma/i.test(d.name) ? 10 : 0);
   const affordable = pool.filter((d) => d.price * quantity <= limit);
   const over = !affordable.length;
+  if (suggestion && over) {
+    say(
+      "No matching dishes fit the ₹" +
+        Math.max(0, limit) +
+        " left in your budget" +
+        (suggestion.restaurantId ? " at your cart’s restaurant" : "") +
+        ". Would you like to adjust your budget?",
+    );
+    return;
+  }
   if (over && explicitLimit) {
     say(
       "No matching dish is available within your ₹" +
@@ -141,7 +197,7 @@ export async function findMeal(
     );
     return;
   }
-  if (p.preview && !alternative && !over) {
+  if (!suggestion && p.preview && !alternative && !over) {
     await call("add_to_cart", { dishId: ranked[0].id, quantity });
     return;
   }
@@ -163,11 +219,15 @@ export async function findMeal(
       restaurantId,
       etaMinutes,
     }));
-  const heading = alternative
-    ? "No matching dish is available under your restrictions. Alternatives only:"
-    : over
-      ? "No matching dish fits your budget."
-      : "Available options:";
+  const heading = suggestion
+    ? suggestion.period +
+      " picks" +
+      (suggestion.restaurantId ? " from your restaurant" : "")
+    : alternative
+      ? "No matching dish is available under your restrictions. Alternatives only:"
+      : over
+        ? "No matching dish fits your budget."
+        : "Available options:";
   say(
     heading +
       "\n" +

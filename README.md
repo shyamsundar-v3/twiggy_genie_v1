@@ -6,6 +6,12 @@ Sign up or log in, set an address, diet, allergens and default budget, then ask 
 
 The chat displays tool calls and live delivery progress. With an empty personal cart, “my usual” repeats the latest noncancelled order for review. “My usual from Chaat Hub 1” restricts history to that restaurant. A group invite lets friends contribute separately.
 
+## Meal suggestions
+
+Tap the meal picks button beside Budget or ask “What should I eat right now?” for up to three suggestions. You can also ask “Suggest dinner under ₹350” at any hour. Choose “add the first one” to see a cart preview. Suggestions alone leave the cart unchanged.
+
+All six cities use India time. Breakfast starts at 5 am, lunch at 11 am, evening snacks at 4 pm, dinner at 7 pm and late-night picks at 11 pm. These periods affect ranking only. Genie uses open restaurants, your restrictions and the remaining budget. When you already have items in your cart, suggestions come from the same restaurant.
+
 ## Local setup
 
 Use Node 22, npm and a separate development PostgreSQL database. Copy `.env.example` to `.env` and set the runtime DATABASE_URL, migration DIRECT_URL and all three LLM settings. For Neon use the pooled and direct endpoints of the same branch. Keep credentials private.

@@ -63,6 +63,27 @@ export function chatTests(db: PrismaClient) {
       }
       return { send, orders, userId, token };
     }
+    test("time-based suggestions are read-only, selectable and stay within the cart budget", async () => {
+      const { send, userId, orders } = await session();
+      const picks = await send("What should I eat right now?");
+      expect(picks.tools).toEqual(["view_cart", "search_restaurants"]);
+      expect(picks.text).toMatch(/picks\n/);
+      expect(picks.key).toBeUndefined();
+      expect(await db.cartItem.count({ where: { userId } })).toBe(0);
+      const first = picks.text.match(/\[(D\d+)\]/)?.[1];
+      expect(first).toBeTruthy();
+      const preview = await send("add the first one");
+      expect(preview.key).toBeTruthy();
+      expect(await db.cartItem.findFirst({ where: { userId } })).toMatchObject({
+        dishId: first,
+      });
+      const more = await send(
+        "Suggest dinner under ₹" + (preview.pending.total + 1),
+      );
+      expect(more.text).toContain("₹0 left");
+      expect(more.key).toBeUndefined();
+      expect(await orders()).toBe(0);
+    });
     test("guests can edit a cart but cannot order through chat or HTTP", async () => {
       const { send, orders, token } = await session(true);
       await send("add D0008");
@@ -220,7 +241,7 @@ export function chatTests(db: PrismaClient) {
         .spyOn(AbortSignal, "timeout")
         .mockImplementation((ms) => timeout(ms === 60000 ? 300 : ms));
       try {
-        const slow = await send("What can you recommend?");
+        const slow = await send("Can you compare two nearby restaurants?");
         expect(slow.text).toContain("took too long");
         stall = false;
         const partial = await send("add gulab jamun and fruit custard");
