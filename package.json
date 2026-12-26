@@ -11,7 +11,9 @@
     "generate": "prisma generate",
     "migrate": "prisma migrate deploy",
     "start": "tsx src/local.ts",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "preeval": "vitest run",
+    "eval": "tsx scripts/eval.mts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

@@ -9,7 +9,8 @@
     "skipLibCheck": true,
     "noEmit": true,
     "resolveJsonModule": true,
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true
   },
-  "include": ["src", "tests", "web"]
+  "include": ["src", "tests", "web", "scripts/eval.mts"]
 }

@@ -1,3 +1,4 @@
+import { handleEdit } from "./edits.js";
 import { digest as hashInvite } from "./auth.js";
 import { browse, selection } from "./replies.js";
 import OpenAI from "openai";
@@ -329,7 +330,21 @@ export function registerChat(api: Router, db: PrismaClient) {
           say(
             `Your profile budget is ₹${user.budget}. What total should I stay within?`,
           );
-        else if (increase && matches) {
+        else if (
+          !group &&
+          (await handleEdit(
+            db,
+            user.id,
+            message,
+            items,
+            cart.restaurantId,
+            constraints.maxTotal ?? user.budget,
+            call,
+            say,
+          ))
+        ) {
+          // Successful edits use the same preview gate below.
+        } else if (increase && matches) {
           if (matches.length !== 1)
             say("Which cart item would you like to increase?");
           else {

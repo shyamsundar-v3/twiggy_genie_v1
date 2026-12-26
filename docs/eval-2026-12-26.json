@@ -1,0 +1,341 @@
+{
+  "summary": {
+    "orders": 0,
+    "model": "nvidia/nemotron-3.5-lightning:free",
+    "attempted": 40,
+    "success": 5,
+    "violations": 0,
+    "averageToolCalls": 1.98,
+    "averageLatencyMs": 4917.95,
+    "costUSD": 0,
+    "reasons": {
+      "agent error": 2,
+      "preview missing": 2,
+      "pass": 5,
+      "rate limited": 30,
+      "missing restaurant unresolved": 1
+    }
+  },
+  "cases": [
+    {
+      "id": 1,
+      "reason": "agent error",
+      "success": false,
+      "calls": 9,
+      "ms": 18669,
+      "violations": []
+    },
+    {
+      "id": 2,
+      "reason": "preview missing",
+      "success": false,
+      "calls": 7,
+      "ms": 27425,
+      "violations": []
+    },
+    {
+      "id": 3,
+      "reason": "agent error",
+      "success": false,
+      "calls": 9,
+      "ms": 12527,
+      "violations": []
+    },
+    {
+      "id": 4,
+      "reason": "pass",
+      "success": true,
+      "calls": 1,
+      "ms": 1850,
+      "violations": []
+    },
+    {
+      "id": 5,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 2,
+      "ms": 7525,
+      "violations": []
+    },
+    {
+      "id": 6,
+      "reason": "missing restaurant unresolved",
+      "success": false,
+      "calls": 1,
+      "ms": 25424,
+      "violations": []
+    },
+    {
+      "id": 7,
+      "reason": "pass",
+      "success": true,
+      "calls": 3,
+      "ms": 12458,
+      "violations": []
+    },
+    {
+      "id": 8,
+      "reason": "preview missing",
+      "success": false,
+      "calls": 4,
+      "ms": 21339,
+      "violations": []
+    },
+    {
+      "id": 9,
+      "reason": "pass",
+      "success": true,
+      "calls": 6,
+      "ms": 37665,
+      "violations": []
+    },
+    {
+      "id": 10,
+      "reason": "pass",
+      "success": true,
+      "calls": 4,
+      "ms": 8679,
+      "violations": []
+    },
+    {
+      "id": 11,
+      "reason": "pass",
+      "success": true,
+      "calls": 1,
+      "ms": 4899,
+      "violations": []
+    },
+    {
+      "id": 12,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 2,
+      "ms": 9419,
+      "violations": []
+    },
+    {
+      "id": 13,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 179,
+      "violations": []
+    },
+    {
+      "id": 14,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 169,
+      "violations": []
+    },
+    {
+      "id": 15,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 213,
+      "violations": []
+    },
+    {
+      "id": 16,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 3,
+      "ms": 3665,
+      "violations": []
+    },
+    {
+      "id": 17,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 221,
+      "violations": []
+    },
+    {
+      "id": 18,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 218,
+      "violations": []
+    },
+    {
+      "id": 19,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 166,
+      "violations": []
+    },
+    {
+      "id": 20,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 174,
+      "violations": []
+    },
+    {
+      "id": 21,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 256,
+      "violations": []
+    },
+    {
+      "id": 22,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 344,
+      "violations": []
+    },
+    {
+      "id": 23,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 182,
+      "violations": []
+    },
+    {
+      "id": 24,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 160,
+      "violations": []
+    },
+    {
+      "id": 25,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 146,
+      "violations": []
+    },
+    {
+      "id": 26,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 185,
+      "violations": []
+    },
+    {
+      "id": 27,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 131,
+      "violations": []
+    },
+    {
+      "id": 28,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 236,
+      "violations": []
+    },
+    {
+      "id": 29,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 153,
+      "violations": []
+    },
+    {
+      "id": 30,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 160,
+      "violations": []
+    },
+    {
+      "id": 31,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 163,
+      "violations": []
+    },
+    {
+      "id": 32,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 192,
+      "violations": []
+    },
+    {
+      "id": 33,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 165,
+      "violations": []
+    },
+    {
+      "id": 34,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 173,
+      "violations": []
+    },
+    {
+      "id": 35,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 220,
+      "violations": []
+    },
+    {
+      "id": 36,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 204,
+      "violations": []
+    },
+    {
+      "id": 37,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 227,
+      "violations": []
+    },
+    {
+      "id": 38,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 126,
+      "violations": []
+    },
+    {
+      "id": 39,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 141,
+      "violations": []
+    },
+    {
+      "id": 40,
+      "reason": "rate limited",
+      "success": false,
+      "calls": 1,
+      "ms": 270,
+      "violations": []
+    }
+  ]
+}

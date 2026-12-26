@@ -9,3 +9,4 @@ coverage/
 .vercel/
 public/*
 !public/.gitkeep
+eval-results/

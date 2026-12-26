@@ -444,7 +444,7 @@ export function chatTests(db: PrismaClient) {
         "add_to_cart",
         "preview_order",
       ]);
-      const second = await send("set D0001 2");
+      const second = await send("make it two");
       expect(second.text).toContain("₹686");
       expect(second.key).not.toBe(first.key);
       await send("yes", first.key);
@@ -452,6 +452,28 @@ export function chatTests(db: PrismaClient) {
       const { key } = await send("review cart");
       expect((await send("yes", key)).tools).toContain("place_order");
       await send("yes", key);
+      expect(await orders()).toBe(1);
+    });
+    test("relative swaps preserve quantity and remembered orders require fresh approval", async () => {
+      const { send, orders } = await session();
+      expect((await send("make that three")).text).toMatch(/Which dish.*\?/);
+      await send("add 2 D0001");
+      const swapped = await send("swap the dosa for something less spicy");
+      expect(swapped.text).toContain("2 × ");
+      expect(swapped.text).not.toContain("Mysore Masala Dosa ·");
+      expect(swapped.key).toBeTruthy();
+      await send("yes", swapped.key);
+      const other = await session();
+      expect((await other.send("my usual")).key).toBeUndefined();
+      const repeat = await send("order my usual from Chaat Hub 1");
+      expect(repeat.tools).toEqual([
+        "view_cart",
+        "get_menu",
+        "add_to_cart",
+        "preview_order",
+      ]);
+      expect(repeat.pending.total).toBe(swapped.pending.total);
+      expect(repeat.key).not.toBe(swapped.key);
       expect(await orders()).toBe(1);
     });
     test("quantity edits respect updated profile budget and absolute quantities", async () => {
